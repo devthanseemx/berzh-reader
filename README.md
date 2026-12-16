@@ -28,12 +28,12 @@ npm run tauri build
 
 ```text
 src/
-  app/                      Application entry and workspace orchestration
+  main.ts                   Application entry point
   features/
     documents/              Open-document state and tab rendering
     pdf-viewer/             PDF.js loading, rendering, and zoom calculations
-    workspace/              Reader controls, shortcuts, and view state
-  shared/                   Small reusable DOM and error helpers
+    workspace/              Reader controls, page scrolling, and view state
+  shared/                   Reusable DOM, error, and PDF-source helpers
   styles/                   Design tokens and application styles
 src-tauri/
   capabilities/             Tauri window permissions
@@ -43,8 +43,15 @@ src-tauri/
 ## First feature slice
 
 - Open several PDFs at once and switch between document tabs.
+- Open PDFs by dropping one or multiple files onto the viewer; PDF contents are read only as tabs become active.
 - Keep each tab's page and zoom state while loading only the active PDF into PDF.js.
-- Navigate pages, zoom, fit to width/page, and unlock password-protected PDFs.
-- Keep rendering in PDF.js's worker and render the current page to a canvas.
+- Scroll continuously through PDF pages, or navigate with page controls and keyboard arrows.
+- Zoom with the compact right-side controls, Ctrl+mouse wheel, or keyboard shortcuts; fit to width/page while keeping the current page visible as sharper rendering completes.
+- Print the complete PDF with Ctrl+P using a portrait-oriented print document.
+- Use the frameless custom window controls, white/red theme, bundled Inter font, and confirmation prompt when closing a tab.
+- Check the public GitHub releases from the app menu and open a published release to download it.
+- Keep rendering in PDF.js's worker and render only nearby pages to canvases.
 
-The active-document-only strategy limits simultaneous PDF rendering memory, but switching tabs reloads that file. This first slice is a viewer; editing, annotations, text search, thumbnails, and mobile layouts are not included yet.
+The active-document-only strategy and nearby-page rendering limit simultaneous PDF rendering memory, but switching tabs reloads that file. This first slice is a viewer; editing, annotations, text search, thumbnails, and mobile layouts are not included yet.
+
+The update menu checks published GitHub releases and opens the release page for downloads. Automatic in-app installation is not enabled; Tauri's updater requires signed release artifacts and a configured signing key.

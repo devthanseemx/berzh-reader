@@ -1,7 +1,9 @@
+import type { PdfSource } from "../../shared/PdfSource";
+
 export interface ReaderDocument {
   id: string;
   name: string;
-  file: File;
+  source: PdfSource;
   page: number;
   scale: number | null;
   pageCount: number;
@@ -29,19 +31,28 @@ export class DocumentStore {
   }
 
   addFiles(files: readonly File[]): AddFilesResult {
+    return this.addSources(
+      files.map((file): PdfSource => ({
+        name: file.name,
+        read: async () => new Uint8Array(await file.arrayBuffer()),
+      })),
+    );
+  }
+
+  addSources(sources: readonly PdfSource[]): AddFilesResult {
     let added = 0;
     let rejected = 0;
 
-    for (const file of files) {
-      if (!file.name.toLowerCase().endsWith(".pdf")) {
+    for (const source of sources) {
+      if (!source.name.toLowerCase().endsWith(".pdf")) {
         rejected += 1;
         continue;
       }
 
       const document: ReaderDocument = {
         id: crypto.randomUUID(),
-        name: file.name,
-        file,
+        name: source.name,
+        source,
         page: 1,
         scale: null,
         pageCount: 0,

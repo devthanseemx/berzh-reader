@@ -1,23 +1,23 @@
 :root {
   color-scheme: light;
-  font-family: "Segoe UI", "Inter", sans-serif;
+  font-family: "Inter Variable", "Inter", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  --color-ink: #172033;
-  --color-muted: #637087;
-  --color-subtle: #8d98aa;
-  --color-accent: #3569d4;
-  --color-accent-hover: #2857b8;
-  --color-accent-soft: #eaf0fd;
-  --color-line: #e3e8f0;
+  --color-ink: #202124;
+  --color-muted: #5f6368;
+  --color-subtle: #80868b;
+  --color-accent: #b3261e;
+  --color-accent-hover: #941f19;
+  --color-accent-soft: #fcebea;
+  --color-line: #e7e7e7;
   --color-panel: #ffffff;
-  --color-workspace: #edf1f6;
-  --color-app: #f7f8fb;
-  --color-danger: #b94141;
-  --color-danger-soft: #fff0ef;
+  --color-workspace: #ffffff;
+  --color-app: #ffffff;
+  --color-danger: #b3261e;
+  --color-danger-soft: #fcebea;
 
   --radius-small: 6px;
   --radius-medium: 9px;

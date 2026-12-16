@@ -1,7 +1,21 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { DocumentStore, type ReaderDocument } from "../documents/DocumentStore";
 import { DocumentTabs } from "../documents/DocumentTabs";
 import { PdfPasswordReason, PdfViewer } from "../pdf-viewer/PdfViewer";
 import { errorMessage, requiredElement } from "../../shared/dom";
+import type { PdfSource } from "../../shared/PdfSource";
+
+const CURRENT_VERSION = "0.1.0";
+const LATEST_RELEASE_URL =
+  "https://api.github.com/repos/devthanseemx/berzh-reader/releases/latest";
+
+interface LatestRelease {
+  tag_name: string;
+  html_url: string;
+}
 
 export class ReaderApp {
   private readonly store = new DocumentStore();
@@ -11,20 +25,41 @@ export class ReaderApp {
     (id) => this.selectDocument(id),
     (id) => this.closeDocument(id),
   );
-  private readonly canvas = requiredElement<HTMLCanvasElement>("#pdf-canvas");
   private readonly pageScroll = requiredElement<HTMLElement>("#page-scroll");
-  private readonly viewer = new PdfViewer(this.canvas, this.pageScroll);
-  private readonly activeFileTitle = requiredElement<HTMLElement>("#active-file-title");
+  private readonly readerControls = requiredElement<HTMLElement>("#reader-controls");
+  private readonly fileDropTarget = requiredElement<HTMLElement>("#app-shell");
+  private readonly dropOverlay = requiredElement<HTMLElement>("#drop-overlay");
+  private readonly printButton = requiredElement<HTMLButtonElement>("#print-pdf");
+  private readonly windowControls = requiredElement<HTMLElement>("#window-controls");
+  private readonly maximizeIcon = requiredElement<SVGElement>("#maximize-icon");
+  private readonly restoreIcon = requiredElement<SVGElement>("#restore-icon");
+  private readonly appMenuButton = requiredElement<HTMLButtonElement>("#app-menu-button");
+  private readonly appMenu = requiredElement<HTMLElement>("#app-menu");
+  private readonly updateMessage = requiredElement<HTMLElement>("#update-message");
+  private readonly checkUpdatesButton = requiredElement<HTMLButtonElement>("#check-updates");
+  private readonly downloadUpdateButton =
+    requiredElement<HTMLButtonElement>("#download-update");
+  private readonly closeTabDialog =
+    requiredElement<HTMLDialogElement>("#close-tab-dialog");
+  private readonly closeTabForm =
+    requiredElement<HTMLFormElement>("#close-tab-form");
+  private readonly closeTabMessage =
+    requiredElement<HTMLElement>("#close-tab-message");
+  private readonly cancelCloseTabButton =
+    requiredElement<HTMLButtonElement>("#cancel-close-tab");
+  private readonly viewer = new PdfViewer(
+    requiredElement<HTMLElement>("#page-list"),
+    this.pageScroll,
+    (error) => this.onPageRenderError(error),
+  );
   private readonly pageNumber = requiredElement<HTMLInputElement>("#page-number");
   private readonly pageCount = requiredElement<HTMLElement>("#page-count");
   private readonly zoomLevel = requiredElement<HTMLOutputElement>("#zoom-level");
-  private readonly statusLabel = requiredElement<HTMLElement>("#status-label");
   private readonly pageStatus = requiredElement<HTMLElement>("#page-status");
   private readonly emptyState = requiredElement<HTMLElement>("#empty-state");
   private readonly loadingState = requiredElement<HTMLElement>("#loading-state");
   private readonly errorState = requiredElement<HTMLElement>("#error-state");
   private readonly errorMessage = requiredElement<HTMLElement>("#error-message");
-  private readonly closeButton = requiredElement<HTMLButtonElement>("#close-document");
   private readonly toast = requiredElement<HTMLElement>("#status-toast");
   private readonly passwordDialog = requiredElement<HTMLDialogElement>("#password-dialog");
   private readonly passwordForm = requiredElement<HTMLFormElement>("#password-form");
@@ -32,23 +67,32 @@ export class ReaderApp {
   private readonly passwordMessage = requiredElement<HTMLElement>("#password-message");
   private passwordResolver: ((password: string | null) => void) | null = null;
   private loadSequence = 0;
-  private renderSequence = 0;
   private toastTimer = 0;
   private viewerReady = false;
+  private printing = false;
+  private dragDepth = 0;
+  private pendingCloseId: string | null = null;
+  private updateReleaseUrl: string | null = null;
+  private nativeWindow: TauriWindow | null = null;
 
   mount(): void {
     this.bindEvents();
+    this.bindWindowControls();
+    this.bindAppMenu();
+    requiredElement<HTMLElement>("#app-version").textContent = `Version ${CURRENT_VERSION}`;
+    void this.bindFileDrop();
+    this.renderTabs();
     this.renderChrome();
   }
 
   private bindEvents(): void {
     this.fileInput.addEventListener("change", () => this.openSelectedFiles());
     this.pageNumber.addEventListener("change", () => this.goToEnteredPage());
-    this.closeButton.addEventListener("click", () => {
-      const active = this.store.active;
-      if (active) {
-        this.closeDocument(active.id);
-      }
+    requiredElement<HTMLButtonElement>("#previous-page").addEventListener("click", () => {
+      this.goToPage(this.viewer.pageNumber - 1);
+    });
+    requiredElement<HTMLButtonElement>("#next-page").addEventListener("click", () => {
+      this.goToPage(this.viewer.pageNumber + 1);
     });
 
     requiredElement<HTMLButtonElement>("#fit-width").addEventListener("click", () => {
@@ -69,6 +113,39 @@ export class ReaderApp {
     requiredElement<HTMLButtonElement>("#retry-open").addEventListener("click", () => {
       void this.openActiveDocument();
     });
+    this.printButton.addEventListener("click", () => {
+      void this.printActiveDocument();
+    });
+    this.closeTabForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const id = this.pendingCloseId;
+      this.closeTabDialog.close();
+      this.pendingCloseId = null;
+      if (id) {
+        this.removeDocument(id);
+      }
+    });
+    this.cancelCloseTabButton.addEventListener("click", () => {
+      this.pendingCloseId = null;
+      this.closeTabDialog.close();
+    });
+    this.closeTabDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      this.pendingCloseId = null;
+      this.closeTabDialog.close();
+    });
+    this.pageScroll.addEventListener(
+      "wheel",
+      (event) => {
+        if (!event.ctrlKey) {
+          return;
+        }
+
+        event.preventDefault();
+        void this.adjustZoom(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+      },
+      { passive: false },
+    );
 
     this.passwordForm.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -89,6 +166,168 @@ export class ReaderApp {
     window.addEventListener("keydown", (event) => this.handleShortcuts(event));
   }
 
+  private bindWindowControls(): void {
+    if (!isTauri()) {
+      return;
+    }
+
+    this.nativeWindow = getCurrentWindow();
+    this.windowControls.hidden = false;
+    requiredElement<HTMLButtonElement>("#window-minimize").addEventListener("click", () => {
+      void this.runWindowAction(() => this.nativeWindow!.minimize());
+    });
+    requiredElement<HTMLButtonElement>("#window-maximize").addEventListener("click", () => {
+      void this.runWindowAction(async () => {
+        await this.nativeWindow!.toggleMaximize();
+        await this.updateWindowState();
+      });
+    });
+    requiredElement<HTMLButtonElement>("#window-close").addEventListener("click", () => {
+      void this.runWindowAction(() => this.nativeWindow!.close());
+    });
+
+    void this.updateWindowState();
+    void this.nativeWindow
+      .onResized(() => this.updateWindowState())
+      .catch((error: unknown) => this.showToast(`Could not watch window state: ${errorMessage(error)}`));
+  }
+
+  private async runWindowAction(action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch (error) {
+      this.showToast(`Could not control the window: ${errorMessage(error)}`);
+    }
+  }
+
+  private async updateWindowState(): Promise<void> {
+    if (!this.nativeWindow) {
+      return;
+    }
+
+    try {
+      const maximized = await this.nativeWindow.isMaximized();
+      this.maximizeIcon.toggleAttribute("hidden", maximized);
+      this.restoreIcon.toggleAttribute("hidden", !maximized);
+      const button = requiredElement<HTMLButtonElement>("#window-maximize");
+      button.setAttribute("aria-label", maximized ? "Restore window" : "Maximize window");
+      button.title = maximized ? "Restore" : "Maximize";
+    } catch (error) {
+      this.showToast(`Could not read window state: ${errorMessage(error)}`);
+    }
+  }
+
+  private bindAppMenu(): void {
+    this.appMenuButton.addEventListener("click", () => {
+      const open = this.appMenu.hidden;
+      this.appMenu.hidden = !open;
+      this.appMenuButton.setAttribute("aria-expanded", String(open));
+      if (open) {
+        this.checkUpdatesButton.focus();
+      }
+    });
+    this.checkUpdatesButton.addEventListener("click", () => {
+      void this.checkForUpdates();
+    });
+    this.downloadUpdateButton.addEventListener("click", () => {
+      void this.openUpdateRelease();
+    });
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !this.appMenu.contains(target) &&
+        !this.appMenuButton.contains(target)
+      ) {
+        this.closeAppMenu();
+      }
+    });
+  }
+
+  private closeAppMenu(): void {
+    this.appMenu.hidden = true;
+    this.appMenuButton.setAttribute("aria-expanded", "false");
+  }
+
+  private async checkForUpdates(): Promise<void> {
+    this.checkUpdatesButton.disabled = true;
+    this.updateMessage.hidden = false;
+    this.updateMessage.textContent = "Checking for updates…";
+    this.downloadUpdateButton.hidden = true;
+    this.updateReleaseUrl = null;
+
+    try {
+      const response = await fetch(LATEST_RELEASE_URL, {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (response.status === 404) {
+        this.updateMessage.textContent = "No release has been published yet.";
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(`Update check failed (${response.status}).`);
+      }
+
+      const release = (await response.json()) as Partial<LatestRelease>;
+      if (typeof release.tag_name !== "string" || typeof release.html_url !== "string") {
+        throw new Error("The latest release response was incomplete.");
+      }
+      const url = new URL(release.html_url);
+      if (
+        url.origin !== "https://github.com" ||
+        !url.pathname.startsWith("/devthanseemx/berzh-reader/releases/")
+      ) {
+        throw new Error("The latest release URL was not trusted.");
+      }
+
+      if (this.compareVersions(release.tag_name, CURRENT_VERSION) > 0) {
+        this.updateReleaseUrl = url.href;
+        this.updateMessage.textContent = `Version ${release.tag_name} is available.`;
+        this.downloadUpdateButton.hidden = false;
+      } else {
+        this.updateMessage.textContent = `Berzh Reader ${CURRENT_VERSION} is up to date.`;
+      }
+    } catch (error) {
+      this.updateMessage.textContent = `Could not check for updates: ${errorMessage(error)}`;
+    } finally {
+      this.checkUpdatesButton.disabled = false;
+    }
+  }
+
+  private compareVersions(left: string, right: string): number {
+    const parse = (version: string): number[] | null => {
+      const match = version.match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i);
+      return match ? match.slice(1).map(Number) : null;
+    };
+    const leftParts = parse(left);
+    const rightParts = parse(right);
+    if (!leftParts || !rightParts) {
+      throw new Error("The release tag is not a valid version.");
+    }
+
+    for (let index = 0; index < 3; index += 1) {
+      if (leftParts[index] !== rightParts[index]) {
+        return leftParts[index] - rightParts[index];
+      }
+    }
+    return 0;
+  }
+
+  private async openUpdateRelease(): Promise<void> {
+    if (!this.updateReleaseUrl) {
+      return;
+    }
+    try {
+      if (isTauri()) {
+        await openUrl(this.updateReleaseUrl);
+      } else {
+        window.open(this.updateReleaseUrl, "_blank", "noopener");
+      }
+    } catch (error) {
+      this.updateMessage.textContent = `Could not open the release page: ${errorMessage(error)}`;
+    }
+  }
+
   private openSelectedFiles(): void {
     const files = Array.from(this.fileInput.files ?? []);
     this.fileInput.value = "";
@@ -99,6 +338,7 @@ export class ReaderApp {
       return;
     }
 
+    this.renderTabs();
     this.renderChrome();
     if (result.rejected > 0) {
       this.showToast(
@@ -108,17 +348,139 @@ export class ReaderApp {
     void this.openActiveDocument();
   }
 
+  private async bindFileDrop(): Promise<void> {
+    if (isTauri()) {
+      try {
+        await getCurrentWebview().onDragDropEvent((event) => {
+          switch (event.payload.type) {
+            case "enter":
+            case "over":
+              this.dropOverlay.hidden = false;
+              break;
+            case "leave":
+              this.dropOverlay.hidden = true;
+              break;
+            case "drop":
+              this.dropOverlay.hidden = true;
+              void this.openDroppedPaths(event.payload.paths);
+              break;
+          }
+        });
+      } catch (error) {
+        this.showToast(`Could not enable file drop: ${errorMessage(error)}`);
+      }
+      return;
+    }
+
+    this.bindBrowserFileDrop();
+  }
+
+  private bindBrowserFileDrop(): void {
+    const hasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+    this.fileDropTarget.addEventListener("dragenter", (event) => {
+      if (!hasFiles(event)) {
+        return;
+      }
+      event.preventDefault();
+      this.dragDepth += 1;
+      this.dropOverlay.hidden = false;
+    });
+
+    this.fileDropTarget.addEventListener("dragover", (event) => {
+      if (!hasFiles(event)) {
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "copy";
+      }
+    });
+
+    this.fileDropTarget.addEventListener("dragleave", (event) => {
+      if (!hasFiles(event)) {
+        return;
+      }
+      this.dragDepth = Math.max(0, this.dragDepth - 1);
+      if (this.dragDepth === 0) {
+        this.dropOverlay.hidden = true;
+      }
+    });
+
+    this.fileDropTarget.addEventListener("drop", (event) => {
+      if (!hasFiles(event)) {
+        return;
+      }
+      event.preventDefault();
+      this.dragDepth = 0;
+      this.dropOverlay.hidden = true;
+      this.openDroppedFiles(Array.from(event.dataTransfer?.files ?? []));
+    });
+  }
+
+  private openDroppedFiles(files: readonly File[]): void {
+    const result = this.store.addFiles(files);
+    this.finishAddingDroppedFiles(result.added, result.rejected);
+  }
+
+  private openDroppedPaths(paths: readonly string[]): void {
+    const sources: PdfSource[] = paths.map((path) => ({
+      name: this.fileNameFromPath(path),
+      read: async () => {
+        const bytes = await invoke<ArrayBuffer>("read_dropped_pdf", { path });
+        return new Uint8Array(bytes);
+      },
+    }));
+    const result = this.store.addSources(sources);
+    this.finishAddingDroppedFiles(result.added, result.rejected);
+  }
+
+  private finishAddingDroppedFiles(added: number, rejected: number): void {
+    if (added === 0) {
+      this.showToast("Drop one or more PDF files to open them.");
+      return;
+    }
+
+    this.renderTabs();
+    this.renderChrome();
+    if (rejected > 0) {
+      this.showToast(
+        `${added} PDF${added === 1 ? "" : "s"} opened; ${rejected} non-PDF file${rejected === 1 ? "" : "s"} skipped.`,
+      );
+    }
+    void this.openActiveDocument();
+  }
+
+  private fileNameFromPath(path: string): string {
+    return path.split(/[\\/]/).filter(Boolean).pop() ?? "Dropped document.pdf";
+  }
+
   private selectDocument(id: string): void {
     if (id === this.store.activeId || !this.store.select(id)) {
       return;
     }
+    this.renderTabs();
     this.renderChrome();
     void this.openActiveDocument();
   }
 
   private closeDocument(id: string): void {
+    const document = this.store.documents.find((item) => item.id === id);
+    if (!document || this.closeTabDialog.open) {
+      return;
+    }
+
+    this.pendingCloseId = id;
+    this.closeTabMessage.textContent = `Close "${document.name}"? This tab will be removed.`;
+    this.closeTabDialog.showModal();
+    this.cancelCloseTabButton.focus();
+  }
+
+  private removeDocument(id: string): void {
     const previousActiveId = this.store.activeId;
     this.store.close(id);
+    this.renderTabs();
     this.renderChrome();
 
     if (previousActiveId !== this.store.activeId) {
@@ -130,6 +492,7 @@ export class ReaderApp {
         void this.viewer.clear();
       }
     }
+    document.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
   }
 
   private async openActiveDocument(): Promise<void> {
@@ -141,10 +504,10 @@ export class ReaderApp {
       return;
     }
 
-    this.showLoadingState(active.name);
+    this.showLoadingState();
 
     try {
-      const pageCount = await this.viewer.open(active.file, (reason) =>
+      const pageCount = await this.viewer.open(active.source, (reason) =>
         this.requestPassword(reason),
       );
       if (sequence !== this.loadSequence || pageCount === null) {
@@ -154,49 +517,42 @@ export class ReaderApp {
       this.store.update(active.id, { pageCount });
       this.pageScroll.hidden = false;
       this.loadingState.hidden = true;
-      this.viewerReady = true;
       const scale =
         active.scale ?? (await this.viewer.getFitScale(active.page, "page"));
       if (sequence !== this.loadSequence) {
         return;
       }
-      this.store.update(active.id, { scale });
-      await this.renderPage(active, active.page, scale, sequence);
-      this.statusLabel.textContent = "Ready";
+      this.store.update(active.id, { pageCount, scale });
+      this.viewer.initializePages(pageCount, scale, (page) =>
+        this.onVisiblePageChanged(page),
+      );
+      this.viewerReady = true;
+      this.readerControls.hidden = false;
+      this.viewer.goToPage(active.page);
+      this.updatePageState(active, active.page, scale);
       this.renderChrome();
     } catch (error) {
       if (sequence !== this.loadSequence) {
         return;
       }
       this.viewerReady = false;
+      this.readerControls.hidden = true;
       this.loadingState.hidden = true;
       this.pageScroll.hidden = true;
       this.emptyState.hidden = true;
       this.errorMessage.textContent = errorMessage(error);
       this.errorState.hidden = false;
-      this.statusLabel.textContent = "Could not open PDF";
-      this.pageStatus.textContent = active.name;
+      this.pageStatus.textContent = "";
       this.renderChrome();
     }
   }
 
-  private async renderPage(
+  private updatePageState(
     document: ReaderDocument,
     page: number,
     scale: number,
-    loadSequence: number,
-  ): Promise<void> {
-    if (loadSequence !== this.loadSequence || this.store.activeId !== document.id) {
-      return;
-    }
-
-    const renderSequence = ++this.renderSequence;
-    await this.viewer.renderPage(page, scale);
-    if (
-      renderSequence !== this.renderSequence ||
-      loadSequence !== this.loadSequence ||
-      this.store.activeId !== document.id
-    ) {
+  ): void {
+    if (this.store.activeId !== document.id) {
       return;
     }
 
@@ -204,12 +560,40 @@ export class ReaderApp {
     this.pageNumber.value = String(page);
     this.pageCount.textContent = String(document.pageCount);
     this.zoomLevel.value = `${Math.round(scale * 100)}%`;
-    this.canvas.setAttribute(
-      "aria-label",
-      `${document.name}, page ${page} of ${document.pageCount}`,
-    );
-    this.pageStatus.textContent = `Page ${page} of ${document.pageCount} · ${document.name}`;
-    this.pageScroll.hidden = false;
+    this.pageStatus.textContent = `Page ${page} of ${document.pageCount}`;
+    this.renderChrome();
+  }
+
+  private onVisiblePageChanged(page: number): void {
+    const active = this.store.active;
+    if (!active) {
+      return;
+    }
+
+    this.updatePageState(active, page, active.scale ?? 1);
+  }
+
+  private onPageRenderError(error: unknown): void {
+    this.showToast(`Could not render PDF page: ${errorMessage(error)}`);
+  }
+
+  private async printActiveDocument(): Promise<void> {
+    if (!this.viewerReady || !this.viewer.hasDocument) {
+      this.showToast("Open a PDF before printing.");
+      return;
+    }
+
+    this.printing = true;
+    this.renderChrome();
+    this.showToast("Preparing the PDF for printing…");
+    try {
+      await this.viewer.printDocument();
+    } catch (error) {
+      this.showToast(`Could not print PDF: ${errorMessage(error)}`);
+    } finally {
+      this.printing = false;
+      this.renderChrome();
+    }
   }
 
   private async goToEnteredPage(): Promise<void> {
@@ -219,11 +603,17 @@ export class ReaderApp {
     }
 
     const page = Math.max(1, Math.min(active.pageCount, Number(this.pageNumber.value) || 1));
-    try {
-      await this.renderPage(active, page, active.scale ?? 1, this.loadSequence);
-    } catch (error) {
-      this.showToast(`Could not render page: ${errorMessage(error)}`);
+    this.goToPage(page);
+  }
+
+  private goToPage(page: number): void {
+    const active = this.store.active;
+    if (!active || !this.viewerReady) {
+      return;
     }
+
+    this.viewer.goToPage(page);
+    this.updatePageState(active, Math.max(1, Math.min(active.pageCount, page)), active.scale ?? 1);
   }
 
   private async fit(mode: "page" | "width"): Promise<void> {
@@ -238,7 +628,8 @@ export class ReaderApp {
       if (loadSequence !== this.loadSequence || this.store.activeId !== active.id) {
         return;
       }
-      await this.renderPage(active, active.page, scale, loadSequence);
+      this.viewer.setScale(scale);
+      this.updatePageState(active, this.viewer.pageNumber, scale);
     } catch (error) {
       this.showToast(`Could not resize page: ${errorMessage(error)}`);
     }
@@ -259,11 +650,8 @@ export class ReaderApp {
     }
 
     const boundedScale = Math.max(0.25, Math.min(4, scale));
-    try {
-      await this.renderPage(active, active.page, boundedScale, this.loadSequence);
-    } catch (error) {
-      this.showToast(`Could not zoom page: ${errorMessage(error)}`);
-    }
+    this.viewer.setScale(boundedScale);
+    this.updatePageState(active, this.viewer.pageNumber, boundedScale);
   }
 
   private requestPassword(reason: number): Promise<string | null> {
@@ -293,9 +681,6 @@ export class ReaderApp {
 
   private renderChrome(): void {
     const active = this.store.active;
-    this.tabs.render(this.store.documents, this.store.activeId);
-    this.activeFileTitle.textContent = active?.name ?? "";
-    this.closeButton.hidden = !active;
     this.pageNumber.disabled = !active || !this.viewerReady || active.pageCount === 0;
     this.pageNumber.max = String(Math.max(1, active?.pageCount ?? 1));
     this.pageNumber.value = String(active?.page ?? 1);
@@ -303,20 +688,23 @@ export class ReaderApp {
     this.zoomLevel.value = active?.scale ? `${Math.round(active.scale * 100)}%` : "100%";
 
     const controlsEnabled = Boolean(active && active.pageCount > 0 && this.viewerReady);
-    for (const selector of [
-      "#fit-width",
-      "#fit-page",
-      "#zoom-in",
-      "#zoom-out",
-      "#zoom-reset",
-    ]) {
+    this.printButton.disabled = !controlsEnabled || this.printing;
+    for (const selector of ["#fit-width", "#fit-page", "#zoom-in", "#zoom-out", "#zoom-reset"]) {
       requiredElement<HTMLButtonElement>(selector).disabled = !controlsEnabled;
     }
+    requiredElement<HTMLButtonElement>("#previous-page").disabled =
+      !controlsEnabled || this.viewer.pageNumber <= 1;
+    requiredElement<HTMLButtonElement>("#next-page").disabled =
+      !controlsEnabled || this.viewer.pageNumber >= (active?.pageCount ?? 0);
+  }
+
+  private renderTabs(): void {
+    this.tabs.render(this.store.documents, this.store.activeId);
   }
 
   private showEmptyState(): void {
     this.viewerReady = false;
-    this.renderSequence += 1;
+    this.readerControls.hidden = true;
     if (this.passwordDialog.open) {
       this.passwordDialog.close();
       this.resolvePassword(null);
@@ -325,15 +713,12 @@ export class ReaderApp {
     this.loadingState.hidden = true;
     this.errorState.hidden = true;
     this.pageScroll.hidden = true;
-    this.statusLabel.textContent = "Berzh Reader";
     this.pageStatus.textContent = "Open a PDF to begin reading";
-    this.activeFileTitle.textContent = "";
     this.renderChrome();
   }
 
-  private showLoadingState(name: string): void {
+  private showLoadingState(): void {
     this.viewerReady = false;
-    this.renderSequence += 1;
     if (this.passwordDialog.open) {
       this.passwordDialog.close();
       this.resolvePassword(null);
@@ -341,23 +726,43 @@ export class ReaderApp {
     this.emptyState.hidden = true;
     this.loadingState.hidden = false;
     this.errorState.hidden = true;
+    this.readerControls.hidden = true;
     this.pageScroll.hidden = true;
-    this.statusLabel.textContent = "Opening PDF";
-    this.pageStatus.textContent = name;
+    this.pageStatus.textContent = "Opening PDF…";
     this.renderChrome();
   }
 
   private async handleShortcuts(event: KeyboardEvent): Promise<void> {
+    const target = event.target;
+    const isPrintShortcut =
+      (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p";
+    if (target instanceof HTMLInputElement && target !== this.fileInput && !isPrintShortcut) {
+      return;
+    }
+
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === "PageDown" || event.key === "ArrowDown") {
+        event.preventDefault();
+        this.goToPage(this.viewer.pageNumber + 1);
+      } else if (event.key === "PageUp" || event.key === "ArrowUp") {
+        event.preventDefault();
+        this.goToPage(this.viewer.pageNumber - 1);
+      }
+      return;
+    }
+
     if (!(event.ctrlKey || event.metaKey) || event.altKey) {
       return;
     }
 
-    const target = event.target;
-    if (
-      target instanceof HTMLInputElement &&
-      target !== this.fileInput &&
-      target.type !== "number"
-    ) {
+    if (event.key === "PageDown" || event.key === "ArrowDown") {
+      event.preventDefault();
+      this.goToPage(this.viewer.pageNumber + 1);
+      return;
+    }
+    if (event.key === "PageUp" || event.key === "ArrowUp") {
+      event.preventDefault();
+      this.goToPage(this.viewer.pageNumber - 1);
       return;
     }
 
@@ -365,6 +770,10 @@ export class ReaderApp {
       case "o":
         event.preventDefault();
         this.fileInput.click();
+        break;
+      case "p":
+        event.preventDefault();
+        void this.printActiveDocument();
         break;
       case "w": {
         event.preventDefault();

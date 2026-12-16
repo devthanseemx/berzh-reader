@@ -8,6 +8,7 @@ export class DocumentTabs {
   ) {}
 
   render(documents: readonly ReaderDocument[], activeId: string | null): void {
+    const scrollLeft = this.container.scrollLeft;
     this.container.replaceChildren();
     this.container.hidden = documents.length === 0;
 
@@ -64,5 +65,10 @@ export class DocumentTabs {
       tab.append(selectButton, closeButton);
       this.container.append(tab);
     }
+
+    this.container.scrollLeft = scrollLeft;
+    this.container
+      .querySelector<HTMLButtonElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }
