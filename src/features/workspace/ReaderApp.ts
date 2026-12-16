@@ -98,6 +98,9 @@ export class ReaderApp {
     requiredElement<HTMLButtonElement>("#fit-width").addEventListener("click", () => {
       void this.fit("width");
     });
+    requiredElement<HTMLButtonElement>("#fit-height").addEventListener("click", () => {
+      void this.fit("height");
+    });
     requiredElement<HTMLButtonElement>("#fit-page").addEventListener("click", () => {
       void this.fit("page");
     });
@@ -616,7 +619,7 @@ export class ReaderApp {
     this.updatePageState(active, Math.max(1, Math.min(active.pageCount, page)), active.scale ?? 1);
   }
 
-  private async fit(mode: "page" | "width"): Promise<void> {
+  private async fit(mode: "page" | "width" | "height"): Promise<void> {
     const active = this.store.active;
     if (!active || !this.viewer.hasDocument) {
       return;
@@ -689,7 +692,14 @@ export class ReaderApp {
 
     const controlsEnabled = Boolean(active && active.pageCount > 0 && this.viewerReady);
     this.printButton.disabled = !controlsEnabled || this.printing;
-    for (const selector of ["#fit-width", "#fit-page", "#zoom-in", "#zoom-out", "#zoom-reset"]) {
+    for (const selector of [
+      "#fit-width",
+      "#fit-height",
+      "#fit-page",
+      "#zoom-in",
+      "#zoom-out",
+      "#zoom-reset",
+    ]) {
       requiredElement<HTMLButtonElement>(selector).disabled = !controlsEnabled;
     }
     requiredElement<HTMLButtonElement>("#previous-page").disabled =

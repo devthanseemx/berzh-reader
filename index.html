@@ -124,7 +124,7 @@
             <div class="page-control">
               <input id="page-number" type="number" min="1" value="1" disabled />
             </div>
-            <span class="page-count">of <span id="page-count">—</span></span>
+            <span id="page-count" class="page-count">—</span>
           </div>
 
           <div class="rail-section rail-fit-section" aria-label="Page sizing">
@@ -138,6 +138,18 @@
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M3 5h14M3 15h14M6 8l-3 2 3 2m8-4 3 2-3 2" />
+              </svg>
+            </button>
+            <button
+              id="fit-height"
+              class="icon-button"
+              type="button"
+              aria-label="Fit page height"
+              title="Fit page height"
+              disabled
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M5 3h10M5 17h10M8 6l2-3 2 3m-4 8 2 3 2-3" />
               </svg>
             </button>
             <button

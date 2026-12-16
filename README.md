@@ -46,7 +46,7 @@ src-tauri/
 - Open PDFs by dropping one or multiple files onto the viewer; PDF contents are read only as tabs become active.
 - Keep each tab's page and zoom state while loading only the active PDF into PDF.js.
 - Scroll continuously through PDF pages, or navigate with page controls and keyboard arrows.
-- Zoom with the compact right-side controls, Ctrl+mouse wheel, or keyboard shortcuts; fit to width/page while keeping the current page visible as sharper rendering completes.
+- Zoom with the compact right-side controls, Ctrl+mouse wheel, or keyboard shortcuts; fit to width, height, or the whole page while keeping the current page visible as sharper rendering completes.
 - Print the complete PDF with Ctrl+P using a portrait-oriented print document.
 - Use the frameless custom window controls, white/red theme, bundled Inter font, and confirmation prompt when closing a tab.
 - Check the public GitHub releases from the app menu and open a published release to download it.

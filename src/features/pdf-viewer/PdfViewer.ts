@@ -13,7 +13,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 
 export type PasswordPrompt = (reason: number) => Promise<string | null>;
 
-type FitMode = "page" | "width";
+type FitMode = "page" | "width" | "height";
 
 export class PdfViewer {
   private document: PDFDocumentProxy | null = null;
@@ -130,7 +130,9 @@ export class PdfViewer {
     const scale =
       mode === "width"
         ? widthScale
-        : Math.min(widthScale, availableHeight / pageSize.height);
+        : mode === "height"
+          ? availableHeight / pageSize.height
+          : Math.min(widthScale, availableHeight / pageSize.height);
 
     return this.clampScale(scale);
   }
