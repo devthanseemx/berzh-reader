@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f7fb" />
+    <title>Berzh Reader</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="brand" aria-label="Berzh Reader">
+          <span class="brand-name">BERZH</span>
+          <span class="brand-product">READER</span>
+        </div>
+        <span class="header-divider" aria-hidden="true"></span>
+        <label class="button button-primary open-button" for="file-input">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 3v14M3 10h14" />
+          </svg>
+          <span>Open PDFs</span>
+          <kbd>Ctrl O</kbd>
+        </label>
+        <input
+          id="file-input"
+          class="visually-hidden"
+          type="file"
+          accept=".pdf,application/pdf"
+          multiple
+          aria-label="Choose PDF documents"
+        />
+        <div class="header-spacer"></div>
+        <span id="active-file-title" class="active-file-title"></span>
+      </header>
+
+      <nav
+        id="document-tabs"
+        class="document-tabs"
+        role="tablist"
+        aria-label="Open documents"
+        hidden
+      ></nav>
+
+      <section class="toolbar" aria-label="PDF controls">
+        <div class="toolbar-group">
+          <label class="toolbar-label" for="page-number">Page</label>
+          <div class="page-control">
+            <input id="page-number" type="number" min="1" value="1" disabled />
+            <span class="page-separator" aria-hidden="true">/</span>
+            <span id="page-count" class="page-count">—</span>
+          </div>
+          <span class="toolbar-divider" aria-hidden="true"></span>
+          <button id="fit-width" class="toolbar-button" type="button" disabled>
+            Fit width
+          </button>
+          <button id="fit-page" class="toolbar-button" type="button" disabled>
+            Fit page
+          </button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
+          <button
+            id="zoom-out"
+            class="icon-button"
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out (Ctrl -)"
+            disabled
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 10h12" />
+            </svg>
+          </button>
+          <output id="zoom-level" class="zoom-level">100%</output>
+          <button
+            id="zoom-in"
+            class="icon-button"
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in (Ctrl +)"
+            disabled
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 4v12M4 10h12" />
+            </svg>
+          </button>
+          <button id="zoom-reset" class="toolbar-button zoom-reset" type="button" disabled>
+            100%
+          </button>
+        </div>
+        <button id="close-document" class="toolbar-button close-document" type="button" hidden>
+          Close tab
+        </button>
+      </section>
+
+      <main id="viewer-surface" class="viewer-surface">
+        <section id="empty-state" class="empty-state">
+          <div class="empty-illustration" aria-hidden="true">
+            <svg viewBox="0 0 72 88">
+              <path d="M12 3h31l17 17v61a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z" />
+              <path d="M43 4v16h16M20 40h31M20 51h31M20 62h22" />
+            </svg>
+          </div>
+          <p class="eyebrow">YOUR READING SPACE</p>
+          <h1>Your documents, in one quiet workspace.</h1>
+          <p class="empty-description">Open one or more PDFs to get started.</p>
+          <label class="button button-primary empty-open-button" for="file-input">
+            Open PDF documents
+          </label>
+        </section>
+
+        <section id="loading-state" class="loading-state" role="status" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Opening document…</span>
+        </section>
+
+        <section id="error-state" class="error-state" role="alert" hidden>
+          <div class="error-mark" aria-hidden="true">!</div>
+          <h2>Couldn't open this PDF</h2>
+          <p id="error-message"></p>
+          <button id="retry-open" class="button button-secondary" type="button">
+            Try again
+          </button>
+        </section>
+
+        <div id="page-scroll" class="page-scroll" hidden>
+          <div class="page-stage">
+            <canvas id="pdf-canvas" aria-label="PDF page"></canvas>
+          </div>
+        </div>
+
+        <div id="status-toast" class="status-toast" role="status" aria-live="polite" hidden></div>
+      </main>
+
+      <footer class="status-bar">
+        <span id="status-label">Berzh Reader</span>
+        <span id="page-status">Open a PDF to begin reading</span>
+      </footer>
+    </div>
+
+    <dialog id="password-dialog" class="password-dialog">
+      <form id="password-form" class="password-form">
+        <div class="dialog-eyebrow">PROTECTED DOCUMENT</div>
+        <h2>This PDF needs a password</h2>
+        <p id="password-message">Enter the password to continue.</p>
+        <label for="password-input">Document password</label>
+        <input
+          id="password-input"
+          type="password"
+          autocomplete="current-password"
+          required
+        />
+        <div class="dialog-actions">
+          <button id="password-cancel" class="button button-secondary" type="button">
+            Cancel
+          </button>
+          <button class="button button-primary" type="submit">Unlock PDF</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
