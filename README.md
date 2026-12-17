@@ -53,7 +53,7 @@ src-tauri/
 - Use the frameless custom window controls, white/red theme, bundled Inter font, and confirmation prompt when closing a tab.
 - Navigate between the Home landing page and the Preferences placeholder from the header.
 - Check for signed GitHub releases automatically; the profile icon shows a dot when an update is available, and Windows updates download and install from inside the app before restarting.
-- Show the Berzh Reader splash screen during startup and use the matching Berzh Reader icon in the Windows taskbar and installers.
+- Use the matching Berzh Reader icon in the Windows taskbar and installers.
 - Register PDFs with the Windows installer so Berzh Reader appears in the Open with list and can open a selected PDF at startup.
 - Keep rendering in PDF.js's worker and render only nearby pages to canvases.
 

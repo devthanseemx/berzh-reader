@@ -74,7 +74,6 @@ export class ReaderApp {
   private readonly checkUpdatesButton = requiredElement<HTMLButtonElement>("#check-updates");
   private readonly downloadUpdateButton =
     requiredElement<HTMLButtonElement>("#download-update");
-  private readonly startupSplash = requiredElement<HTMLElement>("#startup-splash");
   private readonly closeTabDialog =
     requiredElement<HTMLDialogElement>("#close-tab-dialog");
   private readonly closeTabForm =
@@ -120,7 +119,6 @@ export class ReaderApp {
   private nativeWindow: TauriWindow | null = null;
 
   mount(): void {
-    const startupTime = performance.now();
     this.bindEvents();
     this.bindReaderOptions();
     this.bindWindowControls();
@@ -139,19 +137,8 @@ export class ReaderApp {
     this.tabScrollLeftButton.addEventListener("click", () => this.scrollTabs(-1));
     this.tabScrollRightButton.addEventListener("click", () => this.scrollTabs(1));
     window.addEventListener("resize", () => this.updateTabScrollControls());
-    this.dismissStartupSplash(startupTime);
     void this.openStartupFiles();
     void this.checkForUpdates();
-  }
-
-  private dismissStartupSplash(startupTime: number): void {
-    const minimumDuration = 2000;
-    window.setTimeout(() => {
-      this.startupSplash.classList.add("is-dismissed");
-      window.setTimeout(() => {
-        this.startupSplash.hidden = true;
-      }, 240);
-    }, Math.max(0, minimumDuration - (performance.now() - startupTime)));
   }
 
   private bindEvents(): void {
