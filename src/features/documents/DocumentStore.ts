@@ -11,6 +11,7 @@ export interface ReaderDocument {
 
 export interface AddFilesResult {
   added: number;
+  reused: number;
   rejected: number;
 }
 
@@ -34,6 +35,7 @@ export class DocumentStore {
     return this.addSources(
       files.map((file): PdfSource => ({
         name: file.name,
+        identity: `file:${file.name.toLowerCase()}:${file.size}:${file.lastModified}`,
         read: async () => new Uint8Array(await file.arrayBuffer()),
       })),
     );
@@ -41,11 +43,21 @@ export class DocumentStore {
 
   addSources(sources: readonly PdfSource[]): AddFilesResult {
     let added = 0;
+    let reused = 0;
     let rejected = 0;
 
     for (const source of sources) {
       if (!source.name.toLowerCase().endsWith(".pdf")) {
         rejected += 1;
+        continue;
+      }
+
+      const existing = source.identity
+        ? this.items.find((document) => document.source.identity === source.identity)
+        : undefined;
+      if (existing) {
+        this.selectedId = existing.id;
+        reused += 1;
         continue;
       }
 
@@ -63,7 +75,7 @@ export class DocumentStore {
       added += 1;
     }
 
-    return { added, rejected };
+    return { added, reused, rejected };
   }
 
   select(id: string): boolean {

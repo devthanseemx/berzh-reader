@@ -2,7 +2,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { DocumentStore, type ReaderDocument } from "../documents/DocumentStore";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import packageJson from "../../../package.json";
+import {
+  DocumentStore,
+  type AddFilesResult,
+  type ReaderDocument,
+} from "../documents/DocumentStore";
 import { DocumentTabs } from "../documents/DocumentTabs";
 import {
   PdfPasswordReason,
@@ -12,7 +19,7 @@ import {
 import { errorMessage, requiredElement } from "../../shared/dom";
 import type { PdfSource } from "../../shared/PdfSource";
 
-const CURRENT_VERSION = "0.1.0";
+const CURRENT_VERSION = packageJson.version;
 const LATEST_RELEASE_URL =
   "https://api.github.com/repos/devthanseemx/berzh-reader/releases/latest";
 
@@ -30,6 +37,11 @@ export class ReaderApp {
     (id) => this.closeDocument(id),
   );
   private readonly documentTabBar = requiredElement<HTMLElement>("#document-tab-bar");
+  private readonly documentTabsElement = requiredElement<HTMLElement>("#document-tabs");
+  private readonly tabScrollLeftButton =
+    requiredElement<HTMLButtonElement>("#tabs-scroll-left");
+  private readonly tabScrollRightButton =
+    requiredElement<HTMLButtonElement>("#tabs-scroll-right");
   private readonly pageScroll = requiredElement<HTMLElement>("#page-scroll");
   private readonly readerControls = requiredElement<HTMLElement>("#reader-controls");
   private readonly moreOptionsButton =
@@ -39,6 +51,8 @@ export class ReaderApp {
   private readonly appShell = requiredElement<HTMLElement>("#app-shell");
   private readonly fileDropTarget = requiredElement<HTMLElement>("#app-shell");
   private readonly dropOverlay = requiredElement<HTMLElement>("#drop-overlay");
+  private readonly headerOpenButton =
+    requiredElement<HTMLButtonElement>("#header-open-button");
   private readonly homeButton = requiredElement<HTMLButtonElement>("#home-button");
   private readonly preferencesButton =
     requiredElement<HTMLButtonElement>("#preferences-button");
@@ -52,10 +66,15 @@ export class ReaderApp {
   private readonly restoreIcon = requiredElement<SVGElement>("#restore-icon");
   private readonly appMenuButton = requiredElement<HTMLButtonElement>("#app-menu-button");
   private readonly appMenu = requiredElement<HTMLElement>("#app-menu");
+  private readonly updateIndicator = requiredElement<HTMLElement>("#update-indicator");
   private readonly updateMessage = requiredElement<HTMLElement>("#update-message");
+  private readonly updateProgress = requiredElement<HTMLElement>("#update-progress");
+  private readonly updateProgressFill =
+    requiredElement<HTMLElement>("#update-progress-fill");
   private readonly checkUpdatesButton = requiredElement<HTMLButtonElement>("#check-updates");
   private readonly downloadUpdateButton =
     requiredElement<HTMLButtonElement>("#download-update");
+  private readonly startupSplash = requiredElement<HTMLElement>("#startup-splash");
   private readonly closeTabDialog =
     requiredElement<HTMLDialogElement>("#close-tab-dialog");
   private readonly closeTabForm =
@@ -96,9 +115,12 @@ export class ReaderApp {
   private readModeEnabled = false;
   private pendingCloseId: string | null = null;
   private updateReleaseUrl: string | null = null;
+  private availableUpdate: Update | null = null;
+  private tabResizeObserver: ResizeObserver | null = null;
   private nativeWindow: TauriWindow | null = null;
 
   mount(): void {
+    const startupTime = performance.now();
     this.bindEvents();
     this.bindReaderOptions();
     this.bindWindowControls();
@@ -107,10 +129,33 @@ export class ReaderApp {
     void this.bindFileDrop();
     this.renderTabs();
     this.renderChrome();
+    this.tabResizeObserver = new ResizeObserver(() => this.updateTabScrollControls());
+    this.tabResizeObserver.observe(this.documentTabBar);
+    this.documentTabsElement.addEventListener(
+      "scroll",
+      () => this.updateTabScrollControls(),
+      { passive: true },
+    );
+    this.tabScrollLeftButton.addEventListener("click", () => this.scrollTabs(-1));
+    this.tabScrollRightButton.addEventListener("click", () => this.scrollTabs(1));
+    window.addEventListener("resize", () => this.updateTabScrollControls());
+    this.dismissStartupSplash(startupTime);
+    void this.checkForUpdates();
+  }
+
+  private dismissStartupSplash(startupTime: number): void {
+    const minimumDuration = 2000;
+    window.setTimeout(() => {
+      this.startupSplash.classList.add("is-dismissed");
+      window.setTimeout(() => {
+        this.startupSplash.hidden = true;
+      }, 240);
+    }, Math.max(0, minimumDuration - (performance.now() - startupTime)));
   }
 
   private bindEvents(): void {
     this.fileInput.addEventListener("change", () => this.openSelectedFiles());
+    this.headerOpenButton.addEventListener("click", () => this.fileInput.click());
     this.homeButton.addEventListener("click", () => this.setWorkspacePage("home"));
     this.preferencesButton.addEventListener("click", () =>
       this.setWorkspacePage("preferences"),
@@ -486,7 +531,7 @@ export class ReaderApp {
       void this.checkForUpdates();
     });
     this.downloadUpdateButton.addEventListener("click", () => {
-      void this.openUpdateRelease();
+      void this.installAvailableUpdate();
     });
     document.addEventListener("click", (event) => {
       const target = event.target;
@@ -506,17 +551,34 @@ export class ReaderApp {
   }
 
   private async checkForUpdates(): Promise<void> {
+    this.availableUpdate = null;
+    this.updateReleaseUrl = null;
     this.checkUpdatesButton.disabled = true;
+    this.downloadUpdateButton.hidden = true;
     this.updateMessage.hidden = false;
     this.updateMessage.textContent = "Checking for updates…";
-    this.downloadUpdateButton.hidden = true;
-    this.updateReleaseUrl = null;
+    this.updateProgress.hidden = false;
+    this.updateProgress.classList.add("is-indeterminate");
+    this.updateProgressFill.style.width = "35%";
+    this.updateProgress.removeAttribute("aria-valuenow");
 
     try {
+      if (isTauri()) {
+        this.availableUpdate = await check();
+        if (this.availableUpdate) {
+          this.setUpdateAvailable(this.availableUpdate.version, true);
+        } else {
+          this.setUpdateAvailable(null, true);
+          this.updateMessage.textContent = `Berzh Reader ${CURRENT_VERSION} is up to date.`;
+        }
+        return;
+      }
+
       const response = await fetch(LATEST_RELEASE_URL, {
         headers: { Accept: "application/vnd.github+json" },
       });
       if (response.status === 404) {
+        this.setUpdateAvailable(null, false);
         this.updateMessage.textContent = "No release has been published yet.";
         return;
       }
@@ -538,15 +600,90 @@ export class ReaderApp {
 
       if (this.compareVersions(release.tag_name, CURRENT_VERSION) > 0) {
         this.updateReleaseUrl = url.href;
-        this.updateMessage.textContent = `Version ${release.tag_name} is available.`;
-        this.downloadUpdateButton.hidden = false;
+        this.setUpdateAvailable(release.tag_name, false);
       } else {
+        this.setUpdateAvailable(null, false);
         this.updateMessage.textContent = `Berzh Reader ${CURRENT_VERSION} is up to date.`;
       }
     } catch (error) {
+      this.setUpdateAvailable(null, isTauri());
       this.updateMessage.textContent = `Could not check for updates: ${errorMessage(error)}`;
     } finally {
       this.checkUpdatesButton.disabled = false;
+      this.updateProgress.hidden = true;
+      this.updateProgress.classList.remove("is-indeterminate");
+    }
+  }
+
+  private setUpdateAvailable(version: string | null, installable: boolean): void {
+    const available = version !== null;
+    this.updateIndicator.hidden = !available;
+    this.appMenuButton.setAttribute(
+      "aria-label",
+      available
+        ? "User account and updates, update available"
+        : "User account and updates",
+    );
+    this.downloadUpdateButton.hidden = !available;
+    this.downloadUpdateButton.textContent = installable
+      ? "Install and restart"
+      : "Open release page";
+    if (available) {
+      this.updateMessage.textContent = `Berzh Reader ${version} is available.`;
+    }
+  }
+
+  private async installAvailableUpdate(): Promise<void> {
+    if (!isTauri()) {
+      await this.openUpdateRelease();
+      return;
+    }
+    if (!this.availableUpdate) {
+      this.updateMessage.textContent = "Check for updates before installing.";
+      return;
+    }
+
+    const update = this.availableUpdate;
+    this.downloadUpdateButton.disabled = true;
+    this.checkUpdatesButton.disabled = true;
+    this.updateProgress.hidden = false;
+    this.updateProgress.classList.add("is-indeterminate");
+    this.updateProgressFill.style.width = "35%";
+    this.updateProgress.removeAttribute("aria-valuenow");
+    this.updateMessage.textContent = `Downloading Berzh Reader ${update.version}…`;
+    let downloaded = 0;
+    let contentLength = 0;
+
+    try {
+      await update.downloadAndInstall((event) => {
+        switch (event.event) {
+          case "Started":
+            contentLength = event.data.contentLength ?? 0;
+            this.updateProgress.classList.toggle("is-indeterminate", contentLength === 0);
+            break;
+          case "Progress":
+            downloaded += event.data.chunkLength;
+            if (contentLength > 0) {
+              const percent = Math.min(100, Math.round((downloaded / contentLength) * 100));
+              this.updateProgress.classList.remove("is-indeterminate");
+              this.updateProgressFill.style.width = `${percent}%`;
+              this.updateProgress.setAttribute("aria-valuenow", String(percent));
+              this.updateMessage.textContent = `Downloading update… ${percent}%`;
+            }
+            break;
+          case "Finished":
+            this.updateMessage.textContent = "Installing update and restarting…";
+            break;
+        }
+      });
+      this.updateMessage.textContent = "Update installed. Restarting Berzh Reader…";
+      await relaunch();
+    } catch (error) {
+      this.updateMessage.textContent = `Could not install update: ${errorMessage(error)}`;
+      this.downloadUpdateButton.disabled = false;
+      this.checkUpdatesButton.disabled = false;
+      this.updateProgress.hidden = true;
+      this.updateProgress.classList.remove("is-indeterminate");
     }
   }
 
@@ -587,21 +724,15 @@ export class ReaderApp {
   private openSelectedFiles(): void {
     const files = Array.from(this.fileInput.files ?? []);
     this.fileInput.value = "";
+    const previousActiveId = this.store.activeId;
     const result = this.store.addFiles(files);
 
-    if (result.added === 0) {
+    if (result.added === 0 && result.reused === 0) {
       this.showToast(files.length === 0 ? "" : "Choose PDF files to open.");
       return;
     }
 
-    this.renderTabs();
-    this.renderChrome();
-    if (result.rejected > 0) {
-      this.showToast(
-        `${result.added} PDF${result.added === 1 ? "" : "s"} opened; ${result.rejected} non-PDF file${result.rejected === 1 ? "" : "s"} skipped.`,
-      );
-    }
-    void this.openActiveDocument();
+    this.finishAddingFiles(result, previousActiveId);
   }
 
   private async bindFileDrop(): Promise<void> {
@@ -676,36 +807,63 @@ export class ReaderApp {
   }
 
   private openDroppedFiles(files: readonly File[]): void {
+    const previousActiveId = this.store.activeId;
     const result = this.store.addFiles(files);
-    this.finishAddingDroppedFiles(result.added, result.rejected);
+    this.finishAddingFiles(result, previousActiveId);
   }
 
   private openDroppedPaths(paths: readonly string[]): void {
+    const previousActiveId = this.store.activeId;
     const sources: PdfSource[] = paths.map((path) => ({
       name: this.fileNameFromPath(path),
+      identity: `path:${path.replace(/\//g, "\\").toLowerCase()}`,
       read: async () => {
         const bytes = await invoke<ArrayBuffer>("read_dropped_pdf", { path });
         return new Uint8Array(bytes);
       },
     }));
     const result = this.store.addSources(sources);
-    this.finishAddingDroppedFiles(result.added, result.rejected);
+    this.finishAddingFiles(result, previousActiveId);
   }
 
-  private finishAddingDroppedFiles(added: number, rejected: number): void {
-    if (added === 0) {
+  private finishAddingFiles(
+    result: AddFilesResult,
+    previousActiveId: string | null,
+  ): void {
+    if (result.added === 0 && result.reused === 0) {
       this.showToast("Drop one or more PDF files to open them.");
       return;
     }
 
     this.renderTabs();
+    if (result.rejected > 0) {
+      this.showToast(this.describeFileAdditions(result));
+    }
+
+    const activeId = this.store.activeId;
+    if (activeId === null) {
+      return;
+    }
+    if (activeId === previousActiveId) {
+      this.selectDocument(activeId);
+      return;
+    }
+
     this.renderChrome();
-    if (rejected > 0) {
-      this.showToast(
-        `${added} PDF${added === 1 ? "" : "s"} opened; ${rejected} non-PDF file${rejected === 1 ? "" : "s"} skipped.`,
+    void this.openActiveDocument();
+  }
+
+  private describeFileAdditions(result: AddFilesResult): string {
+    const messages: string[] = [];
+    if (result.added > 0) {
+      messages.push(`${result.added} PDF${result.added === 1 ? "" : "s"} opened`);
+    }
+    if (result.rejected > 0) {
+      messages.push(
+        `${result.rejected} non-PDF file${result.rejected === 1 ? "" : "s"} skipped`,
       );
     }
-    void this.openActiveDocument();
+    return `${messages.join("; ")}.`;
   }
 
   private fileNameFromPath(path: string): string {
@@ -974,6 +1132,29 @@ export class ReaderApp {
   private renderTabs(): void {
     this.tabs.render(this.store.documents, this.store.activeId);
     this.documentTabBar.hidden = this.store.documents.length === 0;
+    this.tabs.scrollActiveTabIntoView();
+    this.updateTabScrollControls();
+    window.requestAnimationFrame(() => {
+      this.tabs.scrollActiveTabIntoView();
+      this.updateTabScrollControls();
+    });
+  }
+
+  private scrollTabs(direction: -1 | 1): void {
+    this.documentTabsElement.scrollBy({
+      left: direction * Math.max(180, this.documentTabsElement.clientWidth * 0.72),
+      behavior: "smooth",
+    });
+  }
+
+  private updateTabScrollControls(): void {
+    const maxScroll = this.documentTabsElement.scrollWidth - this.documentTabsElement.clientWidth;
+    const hasOverflow = !this.documentTabBar.hidden && maxScroll > 1;
+    this.tabScrollLeftButton.hidden = !hasOverflow;
+    this.tabScrollRightButton.hidden = !hasOverflow;
+    this.tabScrollLeftButton.disabled = !hasOverflow || this.documentTabsElement.scrollLeft <= 1;
+    this.tabScrollRightButton.disabled =
+      !hasOverflow || this.documentTabsElement.scrollLeft >= maxScroll - 1;
   }
 
   private showEmptyState(): void {

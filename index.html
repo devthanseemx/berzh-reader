@@ -11,6 +11,18 @@
     <div id="app-shell" class="app-shell">
       <header class="app-header" data-tauri-drag-region>
         <button
+          id="header-open-button"
+          class="titlebar-button header-open-button"
+          type="button"
+          aria-label="Open PDF documents"
+          data-tooltip="Open PDF documents"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 4v12M4 10h12" />
+          </svg>
+          <span>Open</span>
+        </button>
+        <button
           id="home-button"
           class="titlebar-button header-nav-button"
           type="button"
@@ -53,6 +65,7 @@
                 <circle cx="10" cy="8" r="2" />
                 <path d="M6.5 15a3.5 3.5 0 0 1 7 0" />
               </svg>
+              <span id="update-indicator" class="update-indicator" aria-hidden="true" hidden></span>
             </button>
             <div id="app-menu" class="app-menu" role="menu" hidden>
               <div class="app-menu-heading">
@@ -66,8 +79,19 @@
                 <span>Check for updates</span>
               </button>
               <p id="update-message" class="update-message" role="status" aria-live="polite" hidden></p>
+              <div
+                id="update-progress"
+                class="update-progress"
+                role="progressbar"
+                aria-label="Update progress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                hidden
+              >
+                <span id="update-progress-fill"></span>
+              </div>
               <button id="download-update" class="button button-primary update-download" type="button" hidden>
-                View update
+                Install update
               </button>
             </div>
           </div>
@@ -120,6 +144,17 @@
       />
 
       <div id="document-tab-bar" class="document-tab-bar" hidden>
+        <button
+          id="tabs-scroll-left"
+          class="tab-scroll-button"
+          type="button"
+          aria-label="Scroll to earlier PDF tabs"
+          title="Scroll to earlier PDF tabs"
+          hidden
+          disabled
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4-6 6 6 6" /></svg>
+        </button>
         <nav
           id="document-tabs"
           class="document-tabs"
@@ -127,12 +162,17 @@
           aria-label="Open documents"
           hidden
         ></nav>
-        <label class="button button-primary open-button tab-open-button" for="file-input">
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M10 3v14M3 10h14" />
-          </svg>
-          <span>Open PDFs</span>
-        </label>
+        <button
+          id="tabs-scroll-right"
+          class="tab-scroll-button"
+          type="button"
+          aria-label="Scroll to later PDF tabs"
+          title="Scroll to later PDF tabs"
+          hidden
+          disabled
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 4 6 6-6 6" /></svg>
+        </button>
       </div>
 
       <div class="viewer-layout">
@@ -416,9 +456,16 @@
         </main>
       </div>
 
-      <footer class="status-bar" aria-live="polite">
-        <span id="page-status">Open a PDF to begin reading</span>
-      </footer>
+      <div id="page-status" class="visually-hidden" aria-live="polite">
+        Open a PDF to begin reading
+      </div>
+    </div>
+
+    <div id="startup-splash" class="startup-splash" role="status" aria-label="Loading Berzh Reader">
+      <img src="/berzh-reader.svg" alt="" />
+      <strong>Berzh Reader</strong>
+      <span>Preparing your reading space</span>
+      <div class="startup-progress" aria-hidden="true"><span></span></div>
     </div>
 
     <dialog id="password-dialog" class="password-dialog">

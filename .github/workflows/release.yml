@@ -1,0 +1,92 @@
+name: Publish Berzh Reader
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: berzh-reader-release
+  cancel-in-progress: false
+
+jobs:
+  publish-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether the app version changed
+        id: release-version
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            throw "package.json must contain a SemVer version such as 0.2.0."
+          }
+
+          $previousVersion = ""
+          if ($env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
+            $previousJson = git show "${env:BEFORE}:package.json" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $previousVersion = ($previousJson -join "`n" | ConvertFrom-Json).version
+            }
+          }
+
+          $tag = "v$version"
+          git show-ref --verify --quiet "refs/tags/$tag"
+          $tagExists = $LASTEXITCODE -eq 0
+          $releaseTags = @(git tag --list 'v[0-9]*')
+          $hasReleaseTags = $releaseTags.Count -gt 0
+          $shouldPublish = (
+            (-not $tagExists) -and
+            (($version -ne $previousVersion) -or (-not $hasReleaseTags))
+          )
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "publish=$($shouldPublish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (-not $shouldPublish) {
+            Write-Host "No new app version to publish (current: $version; previous: $previousVersion; tag exists: $tagExists)."
+          }
+
+      - uses: actions/setup-node@v4
+        if: steps.release-version.outputs.publish == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.release-version.outputs.publish == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.release-version.outputs.publish == 'true'
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Synchronize versioned manifests
+        if: steps.release-version.outputs.publish == 'true'
+        run: npm run sync-version
+
+      - name: Install dependencies
+        if: steps.release-version.outputs.publish == 'true'
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        if: steps.release-version.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        with:
+          tagName: v${{ steps.release-version.outputs.version }}
+          releaseName: Berzh Reader v${{ steps.release-version.outputs.version }}
+          releaseBody: Installers and signed in-app update metadata for Berzh Reader.
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true

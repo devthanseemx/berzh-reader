@@ -4,6 +4,22 @@
   box-sizing: border-box;
 }
 
+.update-indicator {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px rgb(179 38 30 / 16%);
+}
+
+.update-indicator[hidden] {
+  display: none;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -93,6 +109,32 @@ label:focus-within {
   width: 36px;
   height: 34px;
   color: #414448;
+}
+
+.titlebar-button.header-open-button {
+  display: flex;
+  width: auto;
+  height: 34px;
+  gap: 5px;
+  padding: 0 9px;
+  color: #414448;
+}
+
+.titlebar-button.header-open-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.titlebar-button.header-open-button span {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.titlebar-button.header-open-button:hover {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
 }
 
 .titlebar-button.header-nav-button svg {
@@ -323,6 +365,41 @@ label:focus-within {
   width: 100%;
 }
 
+.update-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #f0e2e1;
+}
+
+.update-progress[hidden] {
+  display: none;
+}
+
+.update-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transition: width 120ms ease;
+}
+
+.update-progress.is-indeterminate span {
+  width: 35%;
+  animation: update-progress 1s ease-in-out infinite alternate;
+}
+
+@keyframes update-progress {
+  from {
+    transform: translateX(-10%);
+  }
+
+  to {
+    transform: translateX(200%);
+  }
+}
+
 .button {
   display: inline-flex;
   min-height: 34px;
@@ -417,9 +494,8 @@ kbd {
   display: flex;
   min-height: 36px;
   min-width: 0;
-  width: max-content;
-  max-width: calc(100% - 104px);
-  flex: 0 1 auto;
+  width: 0;
+  flex: 1 1 0;
   align-items: stretch;
   gap: 4px;
   overflow-x: auto;
@@ -436,15 +512,41 @@ kbd {
   display: none;
 }
 
-.tab-open-button {
+.tab-scroll-button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
   align-self: center;
-  flex: 0 0 auto;
-  gap: 6px;
-  padding: 0 8px;
-  font-size: 11px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-small);
+  color: #414448;
+  background: #fff;
 }
 
-.tab-open-button kbd {
+.tab-scroll-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.tab-scroll-button:hover:not(:disabled) {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tab-scroll-button:disabled {
+  color: #b7b7b7;
+  background: #fafafa;
+}
+
+.tab-scroll-button[hidden] {
   display: none;
 }
 
@@ -1193,25 +1295,6 @@ kbd {
   line-height: 1.4;
 }
 
-.status-bar {
-  display: flex;
-  height: 32px;
-  flex: 0 0 32px;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 0 18px;
-  border-top: 1px solid var(--color-line);
-  color: var(--color-muted);
-  background: var(--color-panel);
-  font-size: 11px;
-}
-
-.status-bar span {
-  color: var(--color-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .password-dialog {
   width: min(420px, calc(100% - 32px));
   padding: 0;
@@ -1303,9 +1386,67 @@ kbd {
 }
 
 .app-shell.read-mode .app-header,
-.app-shell.read-mode .document-tab-bar,
-.app-shell.read-mode .status-bar {
+.app-shell.read-mode .document-tab-bar {
   display: none;
+}
+
+.startup-splash {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--color-ink);
+  background: #fff;
+  opacity: 1;
+  transition:
+    opacity 220ms ease,
+    visibility 220ms ease;
+}
+
+.startup-splash img {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 5px;
+}
+
+.startup-splash strong {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+}
+
+.startup-splash > span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.startup-progress {
+  width: 120px;
+  height: 3px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #f3e5e4;
+}
+
+.startup-progress span {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  animation: update-progress 1.1s ease-in-out infinite alternate;
+}
+
+.startup-splash.is-dismissed,
+.startup-splash[hidden] {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

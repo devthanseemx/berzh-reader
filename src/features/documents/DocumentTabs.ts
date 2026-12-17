@@ -67,8 +67,27 @@ export class DocumentTabs {
     }
 
     this.container.scrollLeft = scrollLeft;
-    this.container
-      .querySelector<HTMLButtonElement>('[aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.scrollActiveTabIntoView();
+  }
+
+  scrollActiveTabIntoView(): void {
+    if (this.container.clientWidth === 0) {
+      return;
+    }
+
+    const activeTab = this.container.querySelector<HTMLButtonElement>(
+      '[aria-selected="true"]',
+    );
+    if (activeTab) {
+      const containerBounds = this.container.getBoundingClientRect();
+      const activeBounds =
+        activeTab.closest(".document-tab")?.getBoundingClientRect() ??
+        activeTab.getBoundingClientRect();
+      if (activeBounds.left < containerBounds.left) {
+        this.container.scrollLeft -= containerBounds.left - activeBounds.left;
+      } else if (activeBounds.right > containerBounds.right) {
+        this.container.scrollLeft += activeBounds.right - containerBounds.right;
+      }
+    }
   }
 }

@@ -52,9 +52,24 @@ src-tauri/
 - Print the complete PDF with Ctrl+P or More options using a portrait-oriented print document.
 - Use the frameless custom window controls, white/red theme, bundled Inter font, and confirmation prompt when closing a tab.
 - Navigate between the Home landing page and the Preferences placeholder from the header.
-- Check the public GitHub releases from the app menu and open a published release to download it.
+- Check for signed GitHub releases automatically; the profile icon shows a dot when an update is available, and Windows updates download and install from inside the app before restarting.
+- Show the Berzh Reader splash screen during startup and use the matching Berzh Reader icon in the Windows taskbar and installers.
 - Keep rendering in PDF.js's worker and render only nearby pages to canvases.
 
 The active-document-only strategy and nearby-page rendering limit simultaneous PDF rendering memory, but switching tabs reloads that file. This first slice is a viewer; editing, annotations, text search, thumbnails, and mobile layouts are not included yet.
 
-The update menu checks published GitHub releases and opens the release page for downloads. Automatic in-app installation is not enabled; Tauri's updater requires signed release artifacts and a configured signing key.
+## Signed update releases
+
+The updater verifies signed installers and must not be used without the matching signing key. A local private key was generated at `%USERPROFILE%\.tauri\berzh-reader.key`; keep it private and backed up. Add its contents as the GitHub Actions repository secret `TAURI_SIGNING_PRIVATE_KEY` before the first release push to `main`. Never commit or share the private key. The release workflow builds Windows installers and publishes `latest.json` plus the signatures the app needs.
+
+`package.json` is the single source of the app version. To publish an update:
+
+1. Change only the `version` in `package.json` to a new SemVer version, such as `0.2.0`.
+2. Commit and push that change to `main` (or merge a pull request into `main`).
+3. GitHub Actions synchronizes the Rust/Tauri versioned manifests, builds and signs the Windows installer, creates the matching `v0.2.0` GitHub release, and uploads the updater metadata.
+
+For the first release, the first push to `main` publishes the current `package.json` version (`0.1.0`, released as `v0.1.0`) if no Berzh release tag exists yet. After that, the workflow skips pushes where the version did not change or the matching release tag already exists. No manual Git tag is required. `npm run tauri ...` runs the same version synchronization before local Tauri commands. In-app installation becomes available after the signed GitHub release is published.
+
+Before the first release, add the contents of `%USERPROFILE%\.tauri\berzh-reader.key` as the repository Actions secret named `TAURI_SIGNING_PRIVATE_KEY` in GitHub **Settings → Secrets and variables → Actions**. Keep the key private and backed up; do not commit it. The public verification key is already configured in `src-tauri\tauri.conf.json`.
+
+The Windows app is kept lean by Tauri's native shell, optimized Rust release settings, PDF.js worker rendering, loading only the active PDF, and rendering only nearby pages. The updater/release workflow adds no runtime dependency.
