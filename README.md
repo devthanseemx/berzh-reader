@@ -47,8 +47,11 @@ src-tauri/
 - Keep each tab's page and zoom state while loading only the active PDF into PDF.js.
 - Scroll continuously through PDF pages, or navigate with page controls and keyboard arrows.
 - Zoom with the compact right-side controls, Ctrl+mouse wheel, or keyboard shortcuts; fit to width, height, or the whole page while keeping the current page visible as sharper rendering completes.
-- Print the complete PDF with Ctrl+P using a portrait-oriented print document.
+- Use More options for single- or two-page layouts, first/last page jumps, automatic scrolling, page gutters, read mode, full screen (Escape exits), and printing.
+- Single- and two-page layouts advance one page or spread per wheel gesture; zoomed pages still scroll internally before changing pages.
+- Print the complete PDF with Ctrl+P or More options using a portrait-oriented print document.
 - Use the frameless custom window controls, white/red theme, bundled Inter font, and confirmation prompt when closing a tab.
+- Navigate between the Home landing page and the Preferences placeholder from the header.
 - Check the public GitHub releases from the app menu and open a published release to download it.
 - Keep rendering in PDF.js's worker and render only nearby pages to canvases.
 

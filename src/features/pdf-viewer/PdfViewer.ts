@@ -12,6 +12,7 @@ import type { PdfSource } from "../../shared/PdfSource";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 export type PasswordPrompt = (reason: number) => Promise<string | null>;
+export type PageLayout = "continuous" | "single" | "two-page";
 
 type FitMode = "page" | "width" | "height";
 
@@ -19,6 +20,7 @@ export class PdfViewer {
   private document: PDFDocumentProxy | null = null;
   private loadingTask: PDFDocumentLoadingTask | null = null;
   private readonly frames: HTMLElement[] = [];
+  private readonly pageSeparators: HTMLElement[] = [];
   private readonly renderTasks = new Map<number, RenderTask>();
   private readonly renderingPages = new Map<number, number>();
   private readonly renderedPages = new Set<number>();
@@ -27,9 +29,49 @@ export class PdfViewer {
   private renderSequence = 0;
   private currentPage = 1;
   private renderScale = 1;
+  private pageLayout: PageLayout = "continuous";
   private scrollFrame = 0;
+  private pageWheelTimer = 0;
+  private pageWheelDelta = 0;
   private onPageChange: (pageNumber: number) => void = () => {};
   private readonly scrollHandler = () => this.scheduleViewportUpdate();
+  private readonly pageWheelHandler = (event: WheelEvent) => {
+    if (this.pageLayout === "continuous" || event.ctrlKey || !this.document) {
+      return;
+    }
+
+    const direction = Math.sign(event.deltaY);
+    if (direction === 0) {
+      return;
+    }
+
+    const maxScroll = this.scrollContainer.scrollHeight - this.scrollContainer.clientHeight;
+    const canScrollWithinPage =
+      direction > 0
+        ? this.scrollContainer.scrollTop < maxScroll - 1
+        : this.scrollContainer.scrollTop > 1;
+    if (canScrollWithinPage) {
+      this.clearPageWheelNavigation();
+      return;
+    }
+
+    event.preventDefault();
+    this.pageWheelDelta += event.deltaY;
+    window.clearTimeout(this.pageWheelTimer);
+    this.pageWheelTimer = window.setTimeout(() => {
+      const delta = this.pageWheelDelta;
+      this.pageWheelDelta = 0;
+      this.pageWheelTimer = 0;
+      if (Math.abs(delta) < 30) {
+        return;
+      }
+
+      const target = delta > 0 ? this.nextPageTarget : this.previousPageTarget;
+      if (target !== null) {
+        this.goToPage(target);
+      }
+    }, 160);
+  };
 
   constructor(
     private readonly pageList: HTMLElement,
@@ -37,6 +79,7 @@ export class PdfViewer {
     private readonly onRenderError: (error: unknown) => void,
   ) {
     this.scrollContainer.addEventListener("scroll", this.scrollHandler, { passive: true });
+    this.scrollContainer.addEventListener("wheel", this.pageWheelHandler, { passive: false });
   }
 
   get hasDocument(): boolean {
@@ -45,6 +88,33 @@ export class PdfViewer {
 
   get pageNumber(): number {
     return this.currentPage;
+  }
+
+  get previousPageTarget(): number | null {
+    if (this.frames.length === 0) {
+      return null;
+    }
+
+    if (this.pageLayout === "two-page") {
+      const spreadStart = Math.floor((this.currentPage - 1) / 2) * 2 + 1;
+      return spreadStart > 2 ? spreadStart - 2 : null;
+    }
+
+    return this.currentPage > 1 ? this.currentPage - 1 : null;
+  }
+
+  get nextPageTarget(): number | null {
+    if (this.frames.length === 0) {
+      return null;
+    }
+
+    if (this.pageLayout === "two-page") {
+      const spreadStart = Math.floor((this.currentPage - 1) / 2) * 2 + 1;
+      const nextSpreadStart = spreadStart + 2;
+      return nextSpreadStart <= this.frames.length ? nextSpreadStart : null;
+    }
+
+    return this.currentPage < this.frames.length ? this.currentPage + 1 : null;
   }
 
   async open(source: PdfSource, requestPassword: PasswordPrompt): Promise<number | null> {
@@ -95,6 +165,7 @@ export class PdfViewer {
     this.renderSequence += 1;
     this.renderingPages.clear();
     this.frames.length = 0;
+    this.pageSeparators.length = 0;
     this.renderedPages.clear();
     this.wantedPages.clear();
     this.pageList.replaceChildren();
@@ -112,8 +183,41 @@ export class PdfViewer {
       this.setPlaceholderSize(frame);
       this.frames.push(frame);
       fragment.append(frame);
+      if (pageNumber < pageCount) {
+        const separator = document.createElement("div");
+        separator.className = "page-gutter-separator";
+        separator.setAttribute("aria-hidden", "true");
+        separator.style.width = frame.style.width;
+        this.pageSeparators.push(separator);
+        fragment.append(separator);
+      }
     }
     this.pageList.append(fragment);
+    this.applyPageLayout();
+    this.scheduleViewportUpdate();
+  }
+
+  setPageLayout(layout: PageLayout): void {
+    if (layout === this.pageLayout) {
+      return;
+    }
+
+    this.clearPageWheelNavigation();
+    this.pageLayout = layout;
+    this.applyPageLayout();
+    if (this.frames.length === 0) {
+      return;
+    }
+
+    if (layout === "continuous") {
+      const frame = this.frames[this.currentPage - 1];
+      this.scrollContainer.scrollTo({
+        top: Math.max(0, this.pageList.offsetTop + frame.offsetTop - 24),
+        behavior: "auto",
+      });
+    } else {
+      this.scrollContainer.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    }
     this.scheduleViewportUpdate();
   }
 
@@ -142,14 +246,20 @@ export class PdfViewer {
       return;
     }
 
+    this.clearPageWheelNavigation();
     const page = Math.max(1, Math.min(this.frames.length, pageNumber));
     const frame = this.frames[page - 1];
     this.currentPage = page;
+    this.applyPageLayout();
     this.onPageChange(page);
-    this.scrollContainer.scrollTo({
-      top: Math.max(0, this.pageList.offsetTop + frame.offsetTop - 24),
-      behavior: "auto",
-    });
+    if (this.pageLayout === "continuous") {
+      this.scrollContainer.scrollTo({
+        top: Math.max(0, this.pageList.offsetTop + frame.offsetTop - 24),
+        behavior: "auto",
+      });
+    } else {
+      this.scrollContainer.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    }
     this.scheduleViewportUpdate();
   }
 
@@ -176,11 +286,16 @@ export class PdfViewer {
     this.renderedPages.clear();
     this.renderScale = nextScale;
     const scaleRatio = nextScale / previousScale;
-    for (const frame of this.frames) {
+    for (let index = 0; index < this.frames.length; index += 1) {
+      const frame = this.frames[index];
       const width = Number.parseFloat(frame.style.width) || 612 * previousScale;
       const height = Number.parseFloat(frame.style.height) || 792 * previousScale;
       frame.style.width = `${Math.ceil(width * scaleRatio)}px`;
       frame.style.height = `${Math.ceil(height * scaleRatio)}px`;
+      const separator = this.pageSeparators[index];
+      if (separator) {
+        separator.style.width = frame.style.width;
+      }
 
       const canvas = frame.querySelector<HTMLCanvasElement>(".pdf-page-canvas");
       if (canvas) {
@@ -320,11 +435,13 @@ export class PdfViewer {
   }
 
   clear(): Promise<void> {
+    this.clearPageWheelNavigation();
     this.loadSequence += 1;
     return this.disposeCurrentDocument();
   }
 
   private async disposeCurrentDocument(): Promise<void> {
+    this.clearPageWheelNavigation();
     this.renderSequence += 1;
     await this.cancelAllRenders();
 
@@ -332,6 +449,7 @@ export class PdfViewer {
     this.loadingTask = null;
     this.document = null;
     this.frames.length = 0;
+    this.pageSeparators.length = 0;
     this.renderingPages.clear();
     this.renderedPages.clear();
     this.wantedPages.clear();
@@ -378,25 +496,30 @@ export class PdfViewer {
       return;
     }
 
-    const scrollTop = this.scrollContainer.scrollTop;
-    const viewportHeight = this.scrollContainer.clientHeight;
-    const center = scrollTop + viewportHeight / 2;
-    const page = this.findPageAtOffset(center);
-    if (page !== this.currentPage) {
-      this.currentPage = page;
-      this.onPageChange(page);
+    let keep: Set<number>;
+    if (this.pageLayout === "continuous") {
+      const scrollTop = this.scrollContainer.scrollTop;
+      const viewportHeight = this.scrollContainer.clientHeight;
+      const center = scrollTop + viewportHeight / 2;
+      const page = this.findPageAtOffset(center);
+      if (page !== this.currentPage) {
+        this.currentPage = page;
+        this.onPageChange(page);
+      }
+
+      const buffer = Math.max(160, viewportHeight * 0.65);
+      const renderTop = Math.max(0, scrollTop - buffer);
+      const renderBottom = scrollTop + viewportHeight + buffer;
+      const first = this.findFirstFrameEndingAfter(renderTop);
+      const last = this.findFirstFrameStartingAfter(renderBottom);
+      keep = new Set<number>();
+      for (let index = first; index < Math.min(this.frames.length, last + 1); index += 1) {
+        keep.add(index + 1);
+      }
+    } else {
+      keep = this.visiblePageNumbers();
     }
 
-    const buffer = Math.max(160, viewportHeight * 0.65);
-    const renderTop = Math.max(0, scrollTop - buffer);
-    const renderBottom = scrollTop + viewportHeight + buffer;
-    const first = this.findFirstFrameEndingAfter(renderTop);
-    const last = this.findFirstFrameStartingAfter(renderBottom);
-    const keep = new Set<number>();
-
-    for (let index = first; index < Math.min(this.frames.length, last + 1); index += 1) {
-      keep.add(index + 1);
-    }
     this.wantedPages = keep;
     for (const pageNumber of keep) {
       void this.renderPage(pageNumber);
@@ -489,6 +612,10 @@ export class PdfViewer {
       ) {
         frame.style.width = canvas.style.width;
         frame.style.height = canvas.style.height;
+        const separator = this.pageSeparators[pageNumber - 1];
+        if (separator) {
+          separator.style.width = frame.style.width;
+        }
         frame.replaceChildren(canvas);
         this.renderedPages.add(pageNumber);
         this.scheduleViewportUpdate();
@@ -569,6 +696,42 @@ export class PdfViewer {
   private setPlaceholderSize(frame: HTMLElement): void {
     frame.style.width = `${Math.ceil(612 * this.renderScale)}px`;
     frame.style.height = `${Math.ceil(792 * this.renderScale)}px`;
+  }
+
+  private applyPageLayout(): void {
+    this.pageList.classList.toggle("page-list--single", this.pageLayout === "single");
+    this.pageList.classList.toggle("page-list--two-page", this.pageLayout === "two-page");
+    if (this.pageLayout === "continuous") {
+      for (const frame of this.frames) {
+        frame.hidden = false;
+      }
+      return;
+    }
+
+    const visiblePages = this.visiblePageNumbers();
+    for (let index = 0; index < this.frames.length; index += 1) {
+      const pageNumber = index + 1;
+      this.frames[index].hidden = !visiblePages.has(pageNumber);
+    }
+  }
+
+  private clearPageWheelNavigation(): void {
+    window.clearTimeout(this.pageWheelTimer);
+    this.pageWheelTimer = 0;
+    this.pageWheelDelta = 0;
+  }
+
+  private visiblePageNumbers(): Set<number> {
+    if (this.pageLayout === "single") {
+      return new Set([this.currentPage]);
+    }
+
+    const firstPage = Math.floor((this.currentPage - 1) / 2) * 2 + 1;
+    const pages = new Set([firstPage]);
+    if (firstPage + 1 <= this.frames.length) {
+      pages.add(firstPage + 1);
+    }
+    return pages;
   }
 
   private isRenderCancellation(error: unknown): boolean {

@@ -4,7 +4,11 @@ import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/wi
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { DocumentStore, type ReaderDocument } from "../documents/DocumentStore";
 import { DocumentTabs } from "../documents/DocumentTabs";
-import { PdfPasswordReason, PdfViewer } from "../pdf-viewer/PdfViewer";
+import {
+  PdfPasswordReason,
+  PdfViewer,
+  type PageLayout,
+} from "../pdf-viewer/PdfViewer";
 import { errorMessage, requiredElement } from "../../shared/dom";
 import type { PdfSource } from "../../shared/PdfSource";
 
@@ -25,10 +29,23 @@ export class ReaderApp {
     (id) => this.selectDocument(id),
     (id) => this.closeDocument(id),
   );
+  private readonly documentTabBar = requiredElement<HTMLElement>("#document-tab-bar");
   private readonly pageScroll = requiredElement<HTMLElement>("#page-scroll");
   private readonly readerControls = requiredElement<HTMLElement>("#reader-controls");
+  private readonly moreOptionsButton =
+    requiredElement<HTMLButtonElement>("#more-options-button");
+  private readonly moreOptionsPanel =
+    requiredElement<HTMLElement>("#reader-more-panel");
+  private readonly appShell = requiredElement<HTMLElement>("#app-shell");
   private readonly fileDropTarget = requiredElement<HTMLElement>("#app-shell");
   private readonly dropOverlay = requiredElement<HTMLElement>("#drop-overlay");
+  private readonly homeButton = requiredElement<HTMLButtonElement>("#home-button");
+  private readonly preferencesButton =
+    requiredElement<HTMLButtonElement>("#preferences-button");
+  private readonly homePage = requiredElement<HTMLElement>("#home-page");
+  private readonly preferencesPage =
+    requiredElement<HTMLElement>("#preferences-page");
+  private readonly readerPage = requiredElement<HTMLElement>("#reader-page");
   private readonly printButton = requiredElement<HTMLButtonElement>("#print-pdf");
   private readonly windowControls = requiredElement<HTMLElement>("#window-controls");
   private readonly maximizeIcon = requiredElement<SVGElement>("#maximize-icon");
@@ -56,7 +73,6 @@ export class ReaderApp {
   private readonly pageCount = requiredElement<HTMLElement>("#page-count");
   private readonly zoomLevel = requiredElement<HTMLOutputElement>("#zoom-level");
   private readonly pageStatus = requiredElement<HTMLElement>("#page-status");
-  private readonly emptyState = requiredElement<HTMLElement>("#empty-state");
   private readonly loadingState = requiredElement<HTMLElement>("#loading-state");
   private readonly errorState = requiredElement<HTMLElement>("#error-state");
   private readonly errorMessage = requiredElement<HTMLElement>("#error-message");
@@ -71,12 +87,20 @@ export class ReaderApp {
   private viewerReady = false;
   private printing = false;
   private dragDepth = 0;
+  private autoScrollFrame = 0;
+  private autoScrollLastTime = 0;
+  private autoScrollEnabled = false;
+  private pageLayout: PageLayout = "continuous";
+  private activeWorkspacePage: "home" | "preferences" | "reader" = "home";
+  private pageGuttersEnabled = true;
+  private readModeEnabled = false;
   private pendingCloseId: string | null = null;
   private updateReleaseUrl: string | null = null;
   private nativeWindow: TauriWindow | null = null;
 
   mount(): void {
     this.bindEvents();
+    this.bindReaderOptions();
     this.bindWindowControls();
     this.bindAppMenu();
     requiredElement<HTMLElement>("#app-version").textContent = `Version ${CURRENT_VERSION}`;
@@ -87,12 +111,22 @@ export class ReaderApp {
 
   private bindEvents(): void {
     this.fileInput.addEventListener("change", () => this.openSelectedFiles());
+    this.homeButton.addEventListener("click", () => this.setWorkspacePage("home"));
+    this.preferencesButton.addEventListener("click", () =>
+      this.setWorkspacePage("preferences"),
+    );
     this.pageNumber.addEventListener("change", () => this.goToEnteredPage());
     requiredElement<HTMLButtonElement>("#previous-page").addEventListener("click", () => {
-      this.goToPage(this.viewer.pageNumber - 1);
+      const target = this.viewer.previousPageTarget;
+      if (target !== null) {
+        this.goToPage(target);
+      }
     });
     requiredElement<HTMLButtonElement>("#next-page").addEventListener("click", () => {
-      this.goToPage(this.viewer.pageNumber + 1);
+      const target = this.viewer.nextPageTarget;
+      if (target !== null) {
+        this.goToPage(target);
+      }
     });
 
     requiredElement<HTMLButtonElement>("#fit-width").addEventListener("click", () => {
@@ -167,6 +201,225 @@ export class ReaderApp {
     });
 
     window.addEventListener("keydown", (event) => this.handleShortcuts(event));
+  }
+
+  private bindReaderOptions(): void {
+    this.moreOptionsButton.addEventListener("click", () => {
+      if (this.moreOptionsPanel.hidden) {
+        this.openReaderOptions();
+      } else {
+        this.closeReaderOptions(true);
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !this.moreOptionsPanel.contains(target) &&
+        !this.moreOptionsButton.contains(target)
+      ) {
+        this.closeReaderOptions();
+      }
+    });
+
+    for (const button of this.moreOptionsPanel.querySelectorAll<HTMLButtonElement>(
+      "[data-page-layout]",
+    )) {
+      button.addEventListener("click", () => {
+        const layout = button.dataset.pageLayout;
+        if (layout === "continuous" || layout === "single" || layout === "two-page") {
+          this.setPageLayout(layout);
+        }
+      });
+    }
+
+    requiredElement<HTMLButtonElement>("#first-page").addEventListener("click", () => {
+      this.goToPage(1);
+    });
+    requiredElement<HTMLButtonElement>("#last-page").addEventListener("click", () => {
+      const active = this.store.active;
+      if (active) {
+        this.goToPage(active.pageCount);
+      }
+    });
+    requiredElement<HTMLButtonElement>("#auto-scroll").addEventListener("click", () => {
+      if (this.autoScrollEnabled) {
+        this.stopAutoScroll();
+      } else {
+        this.startAutoScroll();
+      }
+    });
+    const pageGuttersInput = requiredElement<HTMLInputElement>("#page-gutters");
+    pageGuttersInput.addEventListener("change", () => {
+      this.pageGuttersEnabled = pageGuttersInput.checked;
+      requiredElement<HTMLElement>("#page-list").classList.toggle(
+        "page-list--no-gutters",
+        !this.pageGuttersEnabled,
+      );
+      this.updateReaderOptions();
+    });
+    requiredElement<HTMLButtonElement>("#read-mode").addEventListener("click", () => {
+      this.readModeEnabled = !this.readModeEnabled;
+      this.appShell.classList.toggle("read-mode", this.readModeEnabled);
+      this.updateReaderOptions();
+    });
+    requiredElement<HTMLButtonElement>("#fullscreen-mode").addEventListener("click", () => {
+      void this.toggleFullscreen();
+    });
+    document.addEventListener("fullscreenchange", () => this.updateReaderOptions());
+  }
+
+  private openReaderOptions(): void {
+    this.moreOptionsPanel.hidden = false;
+    this.moreOptionsButton.setAttribute("aria-expanded", "true");
+    this.updateReaderOptions();
+    this.moreOptionsPanel
+      .querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus();
+  }
+
+  private closeReaderOptions(returnFocus = false): void {
+    if (this.moreOptionsPanel.hidden) {
+      return;
+    }
+
+    this.moreOptionsPanel.hidden = true;
+    this.moreOptionsButton.setAttribute("aria-expanded", "false");
+    if (returnFocus) {
+      this.moreOptionsButton.focus();
+    }
+  }
+
+  private setWorkspacePage(page: "home" | "preferences"): void {
+    this.activeWorkspacePage = page;
+    this.stopAutoScroll();
+    this.closeReaderOptions();
+    this.closeAppMenu();
+    this.renderChrome();
+  }
+
+  private renderWorkspacePage(): void {
+    this.appShell.dataset.page = this.activeWorkspacePage;
+    this.homePage.hidden = this.activeWorkspacePage !== "home";
+    this.preferencesPage.hidden = this.activeWorkspacePage !== "preferences";
+    this.readerPage.hidden = this.activeWorkspacePage !== "reader";
+    this.readerControls.hidden =
+      this.activeWorkspacePage !== "reader" || !this.viewerReady;
+
+    if (this.activeWorkspacePage === "home") {
+      this.homeButton.setAttribute("aria-current", "page");
+      this.preferencesButton.removeAttribute("aria-current");
+      this.pageStatus.textContent = this.store.active
+        ? "Home"
+        : "Open a PDF to begin reading";
+    } else if (this.activeWorkspacePage === "preferences") {
+      this.homeButton.removeAttribute("aria-current");
+      this.preferencesButton.setAttribute("aria-current", "page");
+      this.pageStatus.textContent = "Preferences";
+    } else {
+      this.homeButton.removeAttribute("aria-current");
+      this.preferencesButton.removeAttribute("aria-current");
+      const active = this.store.active;
+      if (this.viewerReady && active) {
+        this.pageStatus.textContent = `Page ${active.page} of ${active.pageCount}`;
+      } else if (active && !this.loadingState.hidden) {
+        this.pageStatus.textContent = "Opening PDF…";
+      }
+    }
+  }
+
+  private setPageLayout(layout: PageLayout): void {
+    if (layout === this.pageLayout) {
+      return;
+    }
+
+    this.pageLayout = layout;
+    this.viewer.setPageLayout(layout);
+    if (layout !== "continuous") {
+      this.stopAutoScroll();
+    }
+    this.renderChrome();
+  }
+
+  private startAutoScroll(): void {
+    if (!this.viewerReady || this.pageLayout !== "continuous") {
+      return;
+    }
+
+    this.autoScrollEnabled = true;
+    this.autoScrollLastTime = 0;
+    this.updateReaderOptions();
+    this.autoScrollFrame = window.requestAnimationFrame(this.advanceAutoScroll);
+  }
+
+  private stopAutoScroll(): void {
+    this.autoScrollEnabled = false;
+    this.autoScrollLastTime = 0;
+    if (this.autoScrollFrame !== 0) {
+      window.cancelAnimationFrame(this.autoScrollFrame);
+      this.autoScrollFrame = 0;
+    }
+    this.updateReaderOptions();
+  }
+
+  private readonly advanceAutoScroll = (timestamp: number): void => {
+    if (!this.autoScrollEnabled || this.pageLayout !== "continuous") {
+      this.stopAutoScroll();
+      return;
+    }
+
+    const elapsed = this.autoScrollLastTime
+      ? Math.min(timestamp - this.autoScrollLastTime, 50)
+      : 16;
+    this.autoScrollLastTime = timestamp;
+    const maxScroll = this.pageScroll.scrollHeight - this.pageScroll.clientHeight;
+    if (maxScroll <= this.pageScroll.scrollTop + 1) {
+      this.stopAutoScroll();
+      return;
+    }
+
+    this.pageScroll.scrollTop = Math.min(maxScroll, this.pageScroll.scrollTop + elapsed * 0.035);
+    this.autoScrollFrame = window.requestAnimationFrame(this.advanceAutoScroll);
+  };
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch (error) {
+      this.showToast(`Could not toggle full screen: ${errorMessage(error)}`);
+    }
+  }
+
+  private updateReaderOptions(): void {
+    for (const button of this.moreOptionsPanel.querySelectorAll<HTMLButtonElement>(
+      "[data-page-layout]",
+    )) {
+      button.setAttribute("aria-pressed", String(button.dataset.pageLayout === this.pageLayout));
+    }
+
+    const active = this.store.active;
+    requiredElement<HTMLButtonElement>("#first-page").disabled =
+      !this.viewerReady || !active;
+    requiredElement<HTMLButtonElement>("#last-page").disabled =
+      !this.viewerReady || !active || active.pageCount === 0;
+
+    const autoScrollButton = requiredElement<HTMLButtonElement>("#auto-scroll");
+    autoScrollButton.disabled = !this.viewerReady || this.pageLayout !== "continuous";
+    autoScrollButton.setAttribute("aria-pressed", String(this.autoScrollEnabled));
+    autoScrollButton.textContent = this.autoScrollEnabled ? "Pause auto scroll" : "Start auto scroll";
+
+    requiredElement<HTMLInputElement>("#page-gutters").checked = this.pageGuttersEnabled;
+    const readModeButton = requiredElement<HTMLButtonElement>("#read-mode");
+    readModeButton.setAttribute("aria-pressed", String(this.readModeEnabled));
+    const fullscreenButton = requiredElement<HTMLButtonElement>("#fullscreen-mode");
+    const fullscreen = document.fullscreenElement !== null;
+    fullscreenButton.setAttribute("aria-pressed", String(fullscreen));
+    fullscreenButton.textContent = fullscreen ? "Exit full screen" : "Enter full screen";
   }
 
   private bindWindowControls(): void {
@@ -460,7 +713,15 @@ export class ReaderApp {
   }
 
   private selectDocument(id: string): void {
-    if (id === this.store.activeId || !this.store.select(id)) {
+    if (id === this.store.activeId) {
+      if (this.activeWorkspacePage !== "reader") {
+        this.activeWorkspacePage = "reader";
+        this.renderChrome();
+      }
+      return;
+    }
+
+    if (!this.store.select(id)) {
       return;
     }
     this.renderTabs();
@@ -499,6 +760,7 @@ export class ReaderApp {
   }
 
   private async openActiveDocument(): Promise<void> {
+    this.stopAutoScroll();
     const sequence = ++this.loadSequence;
     const active = this.store.active;
     if (!active) {
@@ -542,7 +804,6 @@ export class ReaderApp {
       this.readerControls.hidden = true;
       this.loadingState.hidden = true;
       this.pageScroll.hidden = true;
-      this.emptyState.hidden = true;
       this.errorMessage.textContent = errorMessage(error);
       this.errorState.hidden = false;
       this.pageStatus.textContent = "";
@@ -703,23 +964,26 @@ export class ReaderApp {
       requiredElement<HTMLButtonElement>(selector).disabled = !controlsEnabled;
     }
     requiredElement<HTMLButtonElement>("#previous-page").disabled =
-      !controlsEnabled || this.viewer.pageNumber <= 1;
+      !controlsEnabled || this.viewer.previousPageTarget === null;
     requiredElement<HTMLButtonElement>("#next-page").disabled =
-      !controlsEnabled || this.viewer.pageNumber >= (active?.pageCount ?? 0);
+      !controlsEnabled || this.viewer.nextPageTarget === null;
+    this.updateReaderOptions();
+    this.renderWorkspacePage();
   }
 
   private renderTabs(): void {
     this.tabs.render(this.store.documents, this.store.activeId);
+    this.documentTabBar.hidden = this.store.documents.length === 0;
   }
 
   private showEmptyState(): void {
     this.viewerReady = false;
+    this.activeWorkspacePage = "home";
     this.readerControls.hidden = true;
     if (this.passwordDialog.open) {
       this.passwordDialog.close();
       this.resolvePassword(null);
     }
-    this.emptyState.hidden = false;
     this.loadingState.hidden = true;
     this.errorState.hidden = true;
     this.pageScroll.hidden = true;
@@ -729,11 +993,11 @@ export class ReaderApp {
 
   private showLoadingState(): void {
     this.viewerReady = false;
+    this.activeWorkspacePage = "reader";
     if (this.passwordDialog.open) {
       this.passwordDialog.close();
       this.resolvePassword(null);
     }
-    this.emptyState.hidden = true;
     this.loadingState.hidden = false;
     this.errorState.hidden = true;
     this.readerControls.hidden = true;
@@ -743,6 +1007,27 @@ export class ReaderApp {
   }
 
   private async handleShortcuts(event: KeyboardEvent): Promise<void> {
+    if (event.key === "Escape") {
+      if (document.fullscreenElement) {
+        event.preventDefault();
+        this.closeReaderOptions();
+        await this.toggleFullscreen();
+        return;
+      }
+      if (!this.moreOptionsPanel.hidden) {
+        event.preventDefault();
+        this.closeReaderOptions(true);
+        return;
+      }
+      if (this.readModeEnabled) {
+        event.preventDefault();
+        this.readModeEnabled = false;
+        this.appShell.classList.remove("read-mode");
+        this.updateReaderOptions();
+        return;
+      }
+    }
+
     const target = event.target;
     const isPrintShortcut =
       (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p";
@@ -753,10 +1038,16 @@ export class ReaderApp {
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       if (event.key === "PageDown" || event.key === "ArrowDown") {
         event.preventDefault();
-        this.goToPage(this.viewer.pageNumber + 1);
+        const nextPage = this.viewer.nextPageTarget;
+        if (nextPage !== null) {
+          this.goToPage(nextPage);
+        }
       } else if (event.key === "PageUp" || event.key === "ArrowUp") {
         event.preventDefault();
-        this.goToPage(this.viewer.pageNumber - 1);
+        const previousPage = this.viewer.previousPageTarget;
+        if (previousPage !== null) {
+          this.goToPage(previousPage);
+        }
       }
       return;
     }
@@ -767,12 +1058,18 @@ export class ReaderApp {
 
     if (event.key === "PageDown" || event.key === "ArrowDown") {
       event.preventDefault();
-      this.goToPage(this.viewer.pageNumber + 1);
+      const nextPage = this.viewer.nextPageTarget;
+      if (nextPage !== null) {
+        this.goToPage(nextPage);
+      }
       return;
     }
     if (event.key === "PageUp" || event.key === "ArrowUp") {
       event.preventDefault();
-      this.goToPage(this.viewer.pageNumber - 1);
+      const previousPage = this.viewer.previousPageTarget;
+      if (previousPage !== null) {
+        this.goToPage(previousPage);
+      }
       return;
     }
 
