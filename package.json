@@ -1,7 +1,7 @@
 {
   "name": "berzh-reader",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A lightweight desktop PDF reader",
   "type": "module",
   "scripts": {

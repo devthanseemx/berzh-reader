@@ -1119,11 +1119,17 @@ kbd {
   top: 0;
   left: 0;
   width: 100%;
-  border-top: 1px dashed #9ca3af;
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    #8c929a 0 4px,
+    transparent 4px 8px
+  );
   content: "";
 }
 
-.page-list--no-gutters:not(.page-list--single):not(.page-list--two-page) .page-gutter-separator {
+.page-list--no-gutters:not(.page-list--single):not(.page-list--two-page)
+  > .page-gutter-separator {
   display: block;
 }
 
