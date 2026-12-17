@@ -90,3 +90,30 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
+
+      - name: Upload a version-free installer download
+        if: steps.release-version.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: v${{ steps.release-version.outputs.version }}
+        run: |
+          $installer = Get-ChildItem -LiteralPath 'src-tauri\target\release\bundle\nsis' -Filter '*_x64-setup.exe' |
+            Select-Object -First 1
+          if (-not $installer) {
+            throw 'The Windows NSIS installer was not produced.'
+          }
+
+          $signaturePath = "$($installer.FullName).sig"
+          if (-not (Test-Path -LiteralPath $signaturePath)) {
+            throw 'The signed Windows installer signature was not produced.'
+          }
+
+          $stableInstaller = Join-Path $env:RUNNER_TEMP 'Berzh-Reader-Setup.exe'
+          $stableSignature = "$stableInstaller.sig"
+          Copy-Item -LiteralPath $installer.FullName -Destination $stableInstaller
+          Copy-Item -LiteralPath $signaturePath -Destination $stableSignature
+          gh release upload $env:RELEASE_TAG $stableInstaller $stableSignature --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not upload the version-free Windows installer.'
+          }

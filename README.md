@@ -54,6 +54,7 @@ src-tauri/
 - Navigate between the Home landing page and the Preferences placeholder from the header.
 - Check for signed GitHub releases automatically; the profile icon shows a dot when an update is available, and Windows updates download and install from inside the app before restarting.
 - Show the Berzh Reader splash screen during startup and use the matching Berzh Reader icon in the Windows taskbar and installers.
+- Register PDFs with the Windows installer so Berzh Reader appears in the Open with list and can open a selected PDF at startup.
 - Keep rendering in PDF.js's worker and render only nearby pages to canvases.
 
 The active-document-only strategy and nearby-page rendering limit simultaneous PDF rendering memory, but switching tabs reloads that file. This first slice is a viewer; editing, annotations, text search, thumbnails, and mobile layouts are not included yet.
@@ -66,7 +67,7 @@ The updater verifies signed installers and must not be used without the matching
 
 1. Change only the `version` in `package.json` to a new SemVer version, such as `0.2.0`.
 2. Commit and push that change to `main` (or merge a pull request into `main`).
-3. GitHub Actions synchronizes the Rust/Tauri versioned manifests, builds and signs the Windows installer, creates the matching `v0.2.0` GitHub release, and uploads the updater metadata.
+3. GitHub Actions synchronizes the Rust/Tauri versioned manifests, builds and signs the Windows installer, creates the matching `v0.2.0` GitHub release, and uploads the updater metadata. The release also includes a version-free `Berzh-Reader-Setup.exe` download at `https://github.com/devthanseemx/berzh-reader/releases/latest/download/Berzh-Reader-Setup.exe`.
 
 For the first release, the first push to `main` publishes the current `package.json` version (`0.1.0`, released as `v0.1.0`) if no Berzh release tag exists yet. After that, the workflow skips pushes where the version did not change or the matching release tag already exists. No manual Git tag is required. `npm run tauri ...` runs the same version synchronization before local Tauri commands. In-app installation becomes available after the signed GitHub release is published.
 

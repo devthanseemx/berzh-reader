@@ -140,6 +140,7 @@ export class ReaderApp {
     this.tabScrollRightButton.addEventListener("click", () => this.scrollTabs(1));
     window.addEventListener("resize", () => this.updateTabScrollControls());
     this.dismissStartupSplash(startupTime);
+    void this.openStartupFiles();
     void this.checkForUpdates();
   }
 
@@ -733,6 +734,21 @@ export class ReaderApp {
     }
 
     this.finishAddingFiles(result, previousActiveId);
+  }
+
+  private async openStartupFiles(): Promise<void> {
+    if (!isTauri()) {
+      return;
+    }
+
+    try {
+      const paths = await invoke<string[]>("take_startup_files");
+      if (paths.length > 0) {
+        this.openDroppedPaths(paths);
+      }
+    } catch (error) {
+      this.showToast(`Could not open startup PDF: ${errorMessage(error)}`);
+    }
   }
 
   private async bindFileDrop(): Promise<void> {

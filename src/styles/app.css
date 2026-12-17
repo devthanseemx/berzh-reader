@@ -282,6 +282,18 @@ label:focus-within {
   visibility: visible;
 }
 
+.titlebar-button.header-open-button[data-tooltip]::after {
+  left: 0;
+  transform: translate(0, -2px);
+}
+
+.titlebar-button.header-open-button[data-tooltip]:hover::after,
+.titlebar-button.header-open-button[data-tooltip]:focus-visible::after {
+  transform: translate(0, 0);
+  opacity: 1;
+  visibility: visible;
+}
+
 .window-controls {
   gap: 2px;
 }
